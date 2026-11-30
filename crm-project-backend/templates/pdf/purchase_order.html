@@ -1,0 +1,568 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>Purchase Order #{{ po.po_number }} - {{ company_name }}</title>
+    <style>
+        @page {
+            size: A4 portrait;
+            margin: 14mm 9mm 10mm 9mm;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            font-size: 9.5px;
+            line-height: 1.35;
+            color: #1e293b;
+            background-color: #ffffff;
+            margin: 0;
+            padding: 0;
+        }
+
+        .doc-wrapper {
+            width: 100%;
+            max-width: 800px;
+            margin: 0 auto;
+            background: #ffffff;
+        }
+
+        /* FRAMED 3-ZONE CORPORATE HEADER GRID */
+        .header-frame-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1.5px solid #3e77a2;
+            margin-bottom: 12px;
+        }
+
+        .header-logo-cell {
+            width: 22%;
+            background-color: #f8fafc;
+            border-right: 1px solid #cbd5e1;
+            text-align: center;
+            vertical-align: middle;
+            padding: 8px;
+        }
+
+        .company-logo {
+            max-height: 82px;
+            max-width: 145px;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            display: inline-block;
+        }
+
+        .company-logo-fallback {
+            font-size: 20px;
+            font-weight: 800;
+            color: #3e77a2;
+            letter-spacing: 0.6px;
+        }
+
+        .header-mid-cell {
+            width: 52%;
+            padding: 8px 11px;
+            vertical-align: middle;
+            border-right: 1px solid #cbd5e1;
+        }
+
+        .company-title-row {
+            color: #2b638d;
+            font-size: 15.5px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            margin: 0 0 4px 0;
+            line-height: 1.2;
+        }
+
+        .header-info-line {
+            font-size: 9.2px;
+            color: #1e293b;
+            line-height: 1.42;
+            margin-bottom: 2px;
+        }
+
+        .header-info-line strong {
+            color: #0f172a;
+        }
+
+        .header-right-cell {
+            width: 26%;
+            vertical-align: top;
+            padding: 0;
+        }
+
+        .doc-banner {
+            background-color: #3e77a2;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 800;
+            text-align: center;
+            padding: 10px 6px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+
+        .header-stat-box {
+            padding: 8px 10px;
+            font-size: 9.2px;
+            line-height: 1.45;
+            color: #0f172a;
+        }
+
+        .header-stat-lbl {
+            font-size: 8px;
+            color: #64748b;
+            font-weight: 700;
+            text-transform: uppercase;
+            display: block;
+        }
+
+        /* 3-COLUMN METADATA GRID */
+        .meta-box-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1px solid #94a3b8;
+            font-size: 9.5px;
+            margin-bottom: 14px;
+        }
+
+        .meta-box-table td {
+            border: 1px solid #94a3b8;
+            vertical-align: top;
+            padding: 5px 8px;
+        }
+
+        .meta-box-table .col-meta {
+            width: 32%;
+        }
+
+        .meta-box-table .col-vendor {
+            width: 38%;
+        }
+
+        .meta-box-table .col-ship {
+            width: 30%;
+        }
+
+        .meta-inner-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .meta-inner-table td {
+            border: none !important;
+            padding: 1.5px 0;
+            font-size: 9.5px;
+        }
+
+        .meta-inner-table .lbl {
+            color: #475569;
+            font-weight: 600;
+            width: 48%;
+        }
+
+        .meta-inner-table .val {
+            color: #0f172a;
+            font-weight: 700;
+            text-align: right;
+        }
+
+        .box-title {
+            color: #3e77a2;
+            font-weight: 800;
+            font-size: 10.5px;
+            text-transform: uppercase;
+            margin-bottom: 3px;
+            letter-spacing: 0.3px;
+        }
+
+        .party-name {
+            font-size: 10px;
+            font-weight: 800;
+            color: #0f172a;
+            margin-bottom: 2px;
+            text-transform: uppercase;
+        }
+
+        .party-addr {
+            font-size: 9px;
+            color: #334155;
+            line-height: 1.35;
+            margin-bottom: 2.5px;
+        }
+
+        .party-meta-row {
+            font-size: 9px;
+            margin-bottom: 1.5px;
+        }
+
+        .party-meta-label {
+            color: #475569;
+            font-weight: 600;
+        }
+
+        .party-meta-value {
+            color: #0f172a;
+            font-weight: 700;
+        }
+
+        /* ITEMS TABLE */
+        .items-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1px solid #94a3b8;
+            font-size: 9.5px;
+            margin-bottom: 14px;
+        }
+
+        .items-table th {
+            background-color: #3e77a2 !important;
+            color: #ffffff !important;
+            font-weight: 700;
+            padding: 5px 6px;
+            border: 1px solid #336e97;
+            text-align: left;
+            font-size: 9.5px;
+        }
+
+        .items-table td {
+            border: 1px solid #cbd5e1;
+            padding: 5px 6px;
+            vertical-align: top;
+            color: #0f172a;
+            font-size: 9.5px;
+        }
+
+        .items-table .text-center {
+            text-align: center;
+        }
+
+        .items-table .text-right {
+            text-align: right;
+        }
+
+        .items-table tfoot tr.total-row td {
+            background-color: #3e77a2 !important;
+            color: #ffffff !important;
+            font-weight: 800;
+            border-color: #3e77a2;
+            padding: 5px 6px;
+            font-size: 10px;
+        }
+
+        .sub-meta {
+            font-size: 8.2px;
+            color: #64748b;
+            margin-top: 1px;
+        }
+
+        /* BOTTOM SPLIT */
+        .bottom-split-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1px solid #94a3b8;
+            margin-bottom: 10px;
+        }
+
+        .bottom-split-table td {
+            vertical-align: top;
+            padding: 0;
+        }
+
+        .left-notes-pane {
+            width: 58%;
+            border-right: 1px solid #94a3b8;
+            padding: 7px 10px;
+            font-size: 9.5px;
+        }
+
+        .right-totals-pane {
+            width: 42%;
+        }
+
+        .section-divider {
+            border-top: 1px solid #cbd5e1;
+            padding-top: 5px;
+            margin-top: 6px;
+            margin-bottom: 5px;
+        }
+
+        .signatory-box {
+            margin-top: 10px;
+            padding-top: 4px;
+        }
+
+        .for-company-label {
+            font-size: 9.5px;
+            color: #334155;
+            margin-bottom: 2px;
+        }
+
+        .sign-img-container {
+            height: 34px;
+            margin: 2px 0;
+            padding-left: 24px;
+        }
+
+        .sign-img {
+            max-height: 34px;
+            width: auto;
+            object-fit: contain;
+        }
+
+        .auth-signatory-text {
+            font-weight: 800;
+            font-size: 9.5px;
+            color: #0f172a;
+        }
+
+        .right-totals-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 9.5px;
+        }
+
+        .right-totals-table td {
+            padding: 4.5px 8px;
+            border-bottom: 1px solid #e2e8f0;
+            color: #334155;
+        }
+
+        .right-totals-table .val-col {
+            text-align: right;
+            font-weight: 700;
+            color: #0f172a;
+        }
+
+        .grand-total-row td {
+            background-color: #3e77a2 !important;
+            color: #ffffff !important;
+            font-weight: 800 !important;
+            font-size: 10.5px !important;
+            padding: 5.5px 8px !important;
+        }
+
+        .grand-total-row .val-col {
+            color: #ffffff !important;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="doc-wrapper">
+        <!-- FRAMED 3-ZONE HEADER -->
+        <table class="header-frame-table">
+            <tr>
+                <td class="header-logo-cell">
+                    {% if logo_base64 %}
+                    <img src="{{ logo_base64 }}" alt="DS AQUA Logo" class="company-logo" />
+                    {% else %}
+                    <div class="company-logo-fallback">DS AQUA</div>
+                    {% endif %}
+                </td>
+                <td class="header-mid-cell">
+                    <div class="company-title-row">{{ company_name }}</div>
+                    {% for part in company_address_parts %}
+                    <div class="header-info-line">{% if part.label %}<strong>{{ part.label }}:</strong> {% endif %}{{ part.text }}</div>
+                    {% empty %}
+                    <div class="header-info-line" style="white-space: pre-line;">{{ company_address }}</div>
+                    {% endfor %}
+                    <div class="header-info-line" style="margin-top: 4px;">
+                        <strong>Mob:</strong> {{ company_phone }} &nbsp;|&nbsp; <strong>Email:</strong> {{ company_email }}
+                    </div>
+                </td>
+                <td class="header-right-cell">
+                    <div class="doc-banner">PURCHASE ORDER</div>
+                    <div class="header-stat-box">
+                        <span class="header-stat-lbl">GSTIN</span>
+                        <strong style="font-size: 9.5px;">{{ company_gstin }}</strong>
+                        <span class="header-stat-lbl" style="margin-top: 5px;">State</span>
+                        <strong>{{ company_state }}</strong>
+                    </div>
+                </td>
+            </tr>
+        </table>
+
+        <!-- 3-COLUMN METADATA GRID -->
+        <table class="meta-box-table">
+            <tr>
+                <!-- Col 1: PO Meta -->
+                <td class="col-meta">
+                    <div class="box-title">Order Details</div>
+                    <table class="meta-inner-table">
+                        <tr>
+                            <td class="lbl">PO Number:</td>
+                            <td class="val">{{ po.po_number }}</td>
+                        </tr>
+                        <tr>
+                            <td class="lbl">Order Date:</td>
+                            <td class="val">{{ po.order_date|date:"d-m-Y"|default:po.order_date }}</td>
+                        </tr>
+                        <tr>
+                            <td class="lbl">Expected Delivery:</td>
+                            <td class="val">{% if po.expected_delivery_date %}{{ po.expected_delivery_date|date:"d-m-Y"|default:po.expected_delivery_date }}{% else %}-{% endif %}</td>
+                        </tr>
+                        <tr>
+                            <td class="lbl">Status:</td>
+                            <td class="val">{{ status_display }}</td>
+                        </tr>
+                        <tr>
+                            <td class="lbl">Prepared By:</td>
+                            <td class="val">{{ created_by_name }}</td>
+                        </tr>
+                    </table>
+                </td>
+
+                <!-- Col 2: Supplier / Vendor -->
+                <td class="col-vendor">
+                    <div class="box-title">Vendor / Supplier</div>
+                    <div class="party-name">{{ vendor.name }}</div>
+                    {% if vendor_full_address %}
+                    <div class="party-addr">{{ vendor_full_address }}</div>
+                    {% endif %}
+                    {% if vendor.contact_person %}
+                    <div class="party-meta-row"><span class="party-meta-label">Contact Person:</span> <span class="party-meta-value">{{ vendor.contact_person }}</span></div>
+                    {% endif %}
+                    {% if vendor.phone %}
+                    <div class="party-meta-row"><span class="party-meta-label">Phone:</span> <span class="party-meta-value">{{ vendor.phone }}</span></div>
+                    {% endif %}
+                    {% if vendor.email %}
+                    <div class="party-meta-row"><span class="party-meta-label">Email:</span> <span class="party-meta-value">{{ vendor.email }}</span></div>
+                    {% endif %}
+                    {% if vendor.gst_number %}
+                    <div class="party-meta-row"><span class="party-meta-label">GSTIN:</span> <span class="party-meta-value">{{ vendor.gst_number }}</span></div>
+                    {% endif %}
+                    {% if vendor.payment_terms %}
+                    <div class="party-meta-row"><span class="party-meta-label">Payment Terms:</span> <span class="party-meta-value">{{ vendor.payment_terms }}</span></div>
+                    {% endif %}
+                </td>
+
+                <!-- Col 3: Delivery Address -->
+                <td class="col-ship">
+                    <div class="box-title">Ship / Deliver To</div>
+                    <div class="party-name">{{ company_name }}</div>
+                    <div class="party-addr" style="white-space: pre-line;">{{ shipping_address }}</div>
+                </td>
+            </tr>
+        </table>
+
+        <!-- LINE ITEMS TABLE -->
+        <table class="items-table">
+            <thead>
+                <tr>
+                    <th class="text-center" style="width: 5%;">#</th>
+                    <th style="width: 37%;">Item Name &amp; Specifications</th>
+                    <th class="text-center" style="width: 11%;">HSN / SAC</th>
+                    <th class="text-right" style="width: 11%;">Qty</th>
+                    <th class="text-right" style="width: 12%;">Unit Price</th>
+                    <th class="text-right" style="width: 10%;">Tax (%)</th>
+                    <th class="text-right" style="width: 14%;">Total Amount</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in items_list %}
+                <tr>
+                    <td class="text-center">{{ forloop.counter }}</td>
+                    <td>
+                        <strong style="text-transform: uppercase;">{{ item.name }}</strong>
+                        {% if item.item_code %}
+                        <div class="sub-meta">Code: {{ item.item_code }}{% if item.capacity %} • {{ item.capacity }}{% endif %}</div>
+                        {% endif %}
+                    </td>
+                    <td class="text-center">{{ item.hsn_sac|default:"-" }}</td>
+                    <td class="text-right"><strong>{{ item.quantity|floatformat:2 }}</strong> <span class="sub-meta">{{ item.unit }}</span></td>
+                    <td class="text-right">₹ {{ item.unit_price|floatformat:2 }}</td>
+                    <td class="text-right">{{ item.tax_percent|floatformat:2 }}%<div class="sub-meta">₹ {{ item.tax_amount|floatformat:2 }}</div></td>
+                    <td class="text-right"><strong>₹ {{ item.total|floatformat:2 }}</strong></td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" class="text-center" style="color: #64748b; padding: 14px;">No items recorded in this Purchase Order.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+            <tfoot>
+                <tr class="total-row">
+                    <td colspan="3">Total ({{ items_list|length }} item{{ items_list|length|pluralize }})</td>
+                    <td class="text-right">{{ total_qty|floatformat:2 }}</td>
+                    <td></td>
+                    <td class="text-right">₹ {{ tax_amount|floatformat:2 }}</td>
+                    <td class="text-right">₹ {{ total_amount|floatformat:2 }}</td>
+                </tr>
+            </tfoot>
+        </table>
+
+        <!-- BOTTOM SPLIT: WORDS, TERMS, NOTES & SIGNATORY LEFT + FINANCIAL SUMMARY RIGHT -->
+        <table class="bottom-split-table">
+            <tr>
+                <td class="left-notes-pane">
+                    <div>
+                        <div class="box-title" style="font-size: 9.5px; margin-bottom: 2px;">Order Amount in Words</div>
+                        <div style="font-weight: 700; color: #0f172a; font-size: 9.5px;">{{ amount_in_words }}</div>
+                    </div>
+
+                    {% if po.notes %}
+                    <div class="section-divider">
+                        <div class="box-title" style="font-size: 9.5px; margin-bottom: 2px;">Notes / Instructions</div>
+                        <div style="font-size: 8.8px; color: #334155; white-space: pre-line;">{{ po.notes }}</div>
+                    </div>
+                    {% endif %}
+
+                    <div class="section-divider">
+                        <div class="box-title" style="font-size: 9.5px; margin-bottom: 2px;">Terms &amp; Conditions</div>
+                        {% if terms_lines %}
+                        <div style="font-size: 8.5px; color: #475569; line-height: 1.38;">
+                            {% for line in terms_lines %}
+                            <div>• {{ line }}</div>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <div style="font-size: 8.5px; color: #475569;">Standard delivery &amp; quality inspection terms apply.</div>
+                        {% endif %}
+                    </div>
+
+                    <div class="signatory-box">
+                        <div class="for-company-label">For: <strong>{{ company_name }}</strong></div>
+                        {% if signature_base64 %}
+                        <div class="sign-img-container">
+                            <img src="{{ signature_base64 }}" alt="Authorized Signature" class="sign-img" />
+                        </div>
+                        {% else %}
+                        <div style="height: 30px;"></div>
+                        {% endif %}
+                        <div class="auth-signatory-text">Authorized Signatory</div>
+                    </div>
+                </td>
+
+                <td class="right-totals-pane">
+                    <table class="right-totals-table">
+                        <tr>
+                            <td>Subtotal (Excl. Tax)</td>
+                            <td class="val-col">₹ {{ subtotal|floatformat:2 }}</td>
+                        </tr>
+                        <tr>
+                            <td>GST / Tax Total</td>
+                            <td class="val-col">₹ {{ tax_amount|floatformat:2 }}</td>
+                        </tr>
+                        <tr class="grand-total-row">
+                            <td>Total Order Value</td>
+                            <td class="val-col">₹ {{ total_amount|floatformat:2 }}</td>
+                        </tr>
+                    </table>
+                </td>
+            </tr>
+        </table>
+    </div>
+</body>
+
+</html>

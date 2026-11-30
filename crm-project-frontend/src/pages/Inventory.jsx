@@ -115,7 +115,7 @@ export default function Inventory() {
   ];
 
   return (
-    <div className="w-full max-w-7xl mx-auto space-y-3.5">
+    <div className="w-full min-w-0 space-y-3.5 pt-1 sm:pt-2 px-1">
       {/* COMPACT TOP HORIZONTAL TABS BAR */}
       <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-fit shadow-xs flex-wrap">
         {tabs.map((tab) => {

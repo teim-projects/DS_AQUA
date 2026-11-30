@@ -9,7 +9,9 @@ import {
   Loader2,
   FileText,
   HelpCircle,
-  ArrowRight
+  ArrowRight,
+  History,
+  UserCheck
 } from "lucide-react";
 import Swal from "sweetalert2";
 
@@ -20,6 +22,7 @@ export default function ImportLeadModal({
   baseApi,
   token = "",
 }) {
+  const [importWithOldTemplate, setImportWithOldTemplate] = useState(false);
   const [file, setFile] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
@@ -131,6 +134,7 @@ export default function ImportLeadModal({
 
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("import_mode", importWithOldTemplate ? "old_template" : "standard");
 
       const url = `${baseApi.replace(/\/$/, "")}/lead/lead/import-leads/`;
       const response = await fetch(url, {
@@ -180,7 +184,7 @@ export default function ImportLeadModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 lg:pl-64 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
       <div 
         className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-slate-200/80 flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
@@ -206,33 +210,94 @@ export default function ImportLeadModal({
 
         {/* MODAL BODY */}
         <div className="p-6 space-y-5 overflow-y-auto">
-          
-          {/* STEP 1: DOWNLOAD TEMPLATE */}
-          <div className="bg-gradient-to-r from-blue-50/70 to-indigo-50/50 rounded-xl p-4 border border-blue-100/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900 uppercase tracking-wide">
-                <span>Step 1</span>
-                <span>•</span>
-                <span>Download Template</span>
-              </div>
-              <p className="text-xs text-slate-600 leading-relaxed max-w-sm">
-                Download our sample Excel template pre-configured with required columns, formats, and sample data.
-              </p>
-            </div>
+
+          {/* IMPORT TEMPLATE MODE SELECTOR AT TOP */}
+          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={handleDownloadTemplate}
-              disabled={downloadingTemplate}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-white text-blue-700 hover:bg-blue-600 hover:text-white border border-blue-200 hover:border-blue-600 rounded-lg text-xs font-semibold shadow-xs transition-all duration-150 shrink-0 cursor-pointer disabled:opacity-50"
+              onClick={() => {
+                setImportWithOldTemplate(false);
+                setImportResult(null);
+              }}
+              className={`flex items-start gap-2.5 p-2.5 rounded-lg text-left border transition-all cursor-pointer ${
+                !importWithOldTemplate
+                  ? "bg-white border-blue-500 shadow-xs ring-1 ring-blue-500/20"
+                  : "bg-transparent border-transparent hover:bg-white/60 text-slate-600"
+              }`}
             >
-              {downloadingTemplate ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              <span>{downloadingTemplate ? "Preparing..." : "Get Excel Template"}</span>
+              <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                !importWithOldTemplate ? "bg-blue-50 text-blue-600" : "bg-slate-200/70 text-slate-500"
+              }`}>
+                <FileSpreadsheet className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-slate-800">Standard Template</div>
+                <div className="text-[11px] text-slate-500 leading-tight mt-0.5">Full CRM format with product matching</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setImportWithOldTemplate(true);
+                setImportResult(null);
+              }}
+              className={`flex items-start gap-2.5 p-2.5 rounded-lg text-left border transition-all cursor-pointer ${
+                importWithOldTemplate
+                  ? "bg-white border-amber-500 shadow-xs ring-1 ring-amber-500/20"
+                  : "bg-transparent border-transparent hover:bg-white/60 text-slate-600"
+              }`}
+            >
+              <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                importWithOldTemplate ? "bg-amber-50 text-amber-600" : "bg-slate-200/70 text-slate-500"
+              }`}>
+                <History className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-slate-800">Import with Old Template</div>
+                <div className="text-[11px] text-slate-500 leading-tight mt-0.5">Name, Phone &amp; Address • Auto-closes &amp; converts to Customer</div>
+              </div>
             </button>
           </div>
+          
+          {/* STEP 1: TEMPLATE INFO / DOWNLOAD */}
+          {!importWithOldTemplate ? (
+            <div className="bg-gradient-to-r from-blue-50/70 to-indigo-50/50 rounded-xl p-4 border border-blue-100/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900 uppercase tracking-wide">
+                  <span>Step 1</span>
+                  <span>•</span>
+                  <span>Download Template</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed max-w-sm">
+                  Download our sample Excel template pre-configured with required columns, formats, and sample data.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                disabled={downloadingTemplate}
+                className="inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-white text-blue-700 hover:bg-blue-600 hover:text-white border border-blue-200 hover:border-blue-600 rounded-lg text-xs font-semibold shadow-xs transition-all duration-150 shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {downloadingTemplate ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{downloadingTemplate ? "Preparing..." : "Get Excel Template"}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="bg-amber-50/70 rounded-xl p-4 border border-amber-200/80 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 uppercase tracking-wide">
+                <UserCheck className="w-3.5 h-3.5 text-amber-600" />
+                <span>Old Template Mode Active</span>
+              </div>
+              <p className="text-xs text-amber-900/80 leading-relaxed">
+                Upload your legacy sheet containing <strong>CUSTOMER NAME / Customer_Name</strong>, <strong>Contact no / Contact_no</strong>, and <strong>Address</strong> (optional: SR No, FeedBack). Leads are auto-assigned to the <strong>Superuser</strong>, marked <strong>Closed (Won)</strong>, automatically converted to <strong>Customers</strong>, mandatory fields are skipped, and duplicate phone numbers are ignored.
+              </p>
+            </div>
+          )}
 
           {/* STEP 2: UPLOAD FILE AREA */}
           <div className="space-y-2">
@@ -332,10 +397,20 @@ export default function ImportLeadModal({
                     Import Process Finished
                   </span>
                 </div>
-                <div className="flex items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                     ✓ {importResult.imported_count} Imported
                   </span>
+                  {importResult.converted_count > 0 && (
+                    <span className="text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                      ✓ {importResult.converted_count} Converted to Customer
+                    </span>
+                  )}
+                  {importResult.ignored_duplicates_count > 0 && (
+                    <span className="text-amber-700 font-semibold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                      ⊘ {importResult.ignored_duplicates_count} Duplicate(s) Ignored
+                    </span>
+                  )}
                   {importResult.failed_count > 0 && (
                     <span className="text-rose-700 font-semibold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                       ✗ {importResult.failed_count} Skipped / Failed
@@ -378,12 +453,21 @@ export default function ImportLeadModal({
               <HelpCircle className="w-3.5 h-3.5 text-blue-500" />
               <span>Important Tips:</span>
             </div>
-            <ul className="list-disc list-inside space-y-0.5 text-slate-500 pl-1">
-              <li><strong>Product</strong> name must match an existing product in our system exactly (refer to the <em>Available Products</em> sheet in the downloaded template).</li>
-              <li>Provide at least <strong>Company Name</strong> or <strong>Contact Person</strong>.</li>
-              <li><strong>Mobile Number</strong> must be 10 digits and unique across the CRM pipeline.</li>
-              <li>Rows with unmatched products or duplicate mobile numbers will fail and be reported in the error summary.</li>
-            </ul>
+            {importWithOldTemplate ? (
+              <ul className="list-disc list-inside space-y-0.5 text-slate-500 pl-1">
+                <li>Supports headers in Row 1 or Row 2 (even with a title banner row above).</li>
+                <li>Required columns: <strong>CUSTOMER NAME / Customer_Name</strong> and <strong>Contact no / Contact_no</strong> (10-digit phone number), plus optional <strong>Address</strong> and <strong>FeedBack</strong>.</li>
+                <li>All other mandatory CRM fields (including Product) are skipped automatically.</li>
+                <li>Imported leads are auto-assigned to the <strong>Superuser</strong>, marked <strong>Closed (Won)</strong>, converted to <strong>Active Customers</strong>, and duplicate mobile numbers are ignored.</li>
+              </ul>
+            ) : (
+              <ul className="list-disc list-inside space-y-0.5 text-slate-500 pl-1">
+                <li><strong>Product</strong> name must match an existing product in our system exactly (refer to the <em>Available Products</em> sheet in the downloaded template).</li>
+                <li>Provide at least <strong>Company Name</strong> or <strong>Contact Person</strong>.</li>
+                <li><strong>Mobile Number</strong> must be 10 digits and unique across the CRM pipeline.</li>
+                <li>Rows with unmatched products or duplicate mobile numbers will fail and be reported in the error summary.</li>
+              </ul>
+            )}
           </div>
         </div>
 
@@ -394,7 +478,7 @@ export default function ImportLeadModal({
             onClick={onClose}
             className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 hover:bg-slate-200/70 rounded-lg transition-colors cursor-pointer"
           >
-            {importResult?.imported_count > 0 ? "Done" : "Cancel"}
+            {importResult?.imported_count > 0 || importResult?.ignored_duplicates_count > 0 ? "Done" : "Cancel"}
           </button>
 
           <div className="flex items-center gap-2">

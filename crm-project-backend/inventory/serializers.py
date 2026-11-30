@@ -71,35 +71,40 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
         model = PurchaseOrder
         fields = '__all__'
 
-    @transaction.atomic
-    def create(self, validated_data):
-        items_data = validated_data.pop('items_data', None)
-        if items_data is None:
-            items_data = self.initial_data.get('items_data') or self.initial_data.get('items') or []
-        po = PurchaseOrder.objects.create(**validated_data)
-
+    def _sync_po_items(self, po, items_data):
         subtotal = Decimal('0.00')
+        tax_amount = Decimal('0.00')
         for it in items_data:
             item_id = it.get('item') or it.get('item_id')
             qty = Decimal(str(it.get('quantity', 1)))
             price = Decimal(str(it.get('unit_price', 0)))
-            tax = Decimal(str(it.get('tax_percent', 18)))
-            total = (qty * price)
+            tax_pct = Decimal(str(it.get('tax_percent', 18) if it.get('tax_percent') is not None else 18))
+            line_sub = qty * price
+            line_tax = (line_sub * tax_pct / Decimal('100')).quantize(Decimal('0.01'))
 
             PurchaseOrderItem.objects.create(
                 purchase_order=po,
                 item_id=item_id,
                 quantity=qty,
                 unit_price=price,
-                tax_percent=tax,
-                total_price=total
+                tax_percent=tax_pct,
+                total_price=line_sub
             )
-            subtotal += total
+            subtotal += line_sub
+            tax_amount += line_tax
 
         po.subtotal = subtotal
-        po.tax_amount = (subtotal * Decimal('0.18')).quantize(Decimal('0.01'))
-        po.total_amount = po.subtotal + po.tax_amount
+        po.tax_amount = tax_amount
+        po.total_amount = subtotal + tax_amount
         po.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
+
+    @transaction.atomic
+    def create(self, validated_data):
+        items_data = validated_data.pop('items_data', None)
+        if items_data is None:
+            items_data = self.initial_data.get('items_data') or self.initial_data.get('items') or []
+        po = PurchaseOrder.objects.create(**validated_data)
+        self._sync_po_items(po, items_data)
         return po
 
     @transaction.atomic
@@ -113,30 +118,19 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
 
         if items_data is not None:
             instance.items.all().delete()
-            subtotal = Decimal('0.00')
-            for it in items_data:
-                item_id = it.get('item') or it.get('item_id')
-                qty = Decimal(str(it.get('quantity', 1)))
-                price = Decimal(str(it.get('unit_price', 0)))
-                tax = Decimal(str(it.get('tax_percent', 18)))
-                total = (qty * price)
-
-                PurchaseOrderItem.objects.create(
-                    purchase_order=instance,
-                    item_id=item_id,
-                    quantity=qty,
-                    unit_price=price,
-                    tax_percent=tax,
-                    total_price=total
-                )
-                subtotal += total
-
-            instance.subtotal = subtotal
-            instance.tax_amount = (subtotal * Decimal('0.18')).quantize(Decimal('0.01'))
-            instance.total_amount = instance.subtotal + instance.tax_amount
-            instance.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
+            self._sync_po_items(instance, items_data)
 
         return instance
+
+
+def _resolve_grn_item_tax_percent(grn_item):
+    tax_pct = Decimal(str(grn_item.tax_percent or 0))
+    if tax_pct == 0 and getattr(grn_item.grn, 'total_amount', Decimal('0.00')) == 0 and grn_item.po_item_id:
+        try:
+            return Decimal(str(grn_item.po_item.tax_percent or 0))
+        except Exception:
+            pass
+    return tax_pct
 
 
 class GRNItemSerializer(serializers.ModelSerializer):
@@ -144,6 +138,26 @@ class GRNItemSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source='item.name', read_only=True)
     item_code = serializers.CharField(source='item.item_code', read_only=True)
     unit = serializers.CharField(source='item.unit', read_only=True)
+    effective_tax_percent = serializers.SerializerMethodField()
+    tax_amount = serializers.SerializerMethodField()
+    total_with_gst = serializers.SerializerMethodField()
+
+    def get_effective_tax_percent(self, obj):
+        return float(_resolve_grn_item_tax_percent(obj))
+
+    def get_tax_amount(self, obj):
+        acc_qty = Decimal(str(obj.accepted_quantity or 0))
+        price = Decimal(str(obj.unit_price or 0))
+        tax_pct = _resolve_grn_item_tax_percent(obj)
+        return float(((acc_qty * price) * tax_pct / Decimal('100')).quantize(Decimal('0.01')))
+
+    def get_total_with_gst(self, obj):
+        acc_qty = Decimal(str(obj.accepted_quantity or 0))
+        price = Decimal(str(obj.unit_price or 0))
+        tax_pct = _resolve_grn_item_tax_percent(obj)
+        sub = acc_qty * price
+        tax = (sub * tax_pct / Decimal('100')).quantize(Decimal('0.01'))
+        return float(sub + tax)
 
     class Meta:
         model = GRNItem
@@ -157,11 +171,41 @@ class GRNSerializer(serializers.ModelSerializer):
     items = GRNItemSerializer(many=True, read_only=True)
     items_data = serializers.ListField(child=serializers.DictField(), write_only=True, required=False)
     created_by_name = serializers.SerializerMethodField()
+    effective_subtotal = serializers.SerializerMethodField()
+    effective_tax_amount = serializers.SerializerMethodField()
+    effective_total_amount = serializers.SerializerMethodField()
 
     def get_created_by_name(self, obj):
         if obj.created_by:
             return get_user_display_name(obj.created_by)
         return "System"
+
+    def _compute_grn_totals(self, obj):
+        sub = Decimal('0.00')
+        tax = Decimal('0.00')
+        for it in obj.items.all():
+            acc_qty = Decimal(str(it.accepted_quantity or 0))
+            price = Decimal(str(it.unit_price or 0))
+            tax_pct = _resolve_grn_item_tax_percent(it)
+            line_sub = acc_qty * price
+            sub += line_sub
+            tax += (line_sub * tax_pct / Decimal('100')).quantize(Decimal('0.01'))
+        return sub, tax, sub + tax
+
+    def get_effective_subtotal(self, obj):
+        if obj.total_amount and obj.total_amount > 0:
+            return float(obj.subtotal or 0)
+        return float(self._compute_grn_totals(obj)[0])
+
+    def get_effective_tax_amount(self, obj):
+        if obj.total_amount and obj.total_amount > 0:
+            return float(obj.tax_amount or 0)
+        return float(self._compute_grn_totals(obj)[1])
+
+    def get_effective_total_amount(self, obj):
+        if obj.total_amount and obj.total_amount > 0:
+            return float(obj.total_amount or 0)
+        return float(self._compute_grn_totals(obj)[2])
 
     class Meta:
         model = GRN
@@ -178,6 +222,9 @@ class GRNSerializer(serializers.ModelSerializer):
 
         grn = GRN.objects.create(**validated_data)
 
+        grn_subtotal = Decimal('0.00')
+        grn_tax_amount = Decimal('0.00')
+
         for it in items_data:
             item_id = it.get('item') or it.get('item_id')
             po_item_id = it.get('po_item') or it.get('po_item_id')
@@ -188,15 +235,35 @@ class GRNSerializer(serializers.ModelSerializer):
             price = Decimal(str(it.get('unit_price', 0)))
             remarks = it.get('remarks', '')
 
+            po_item_obj = None
+            if po_item_id:
+                try:
+                    po_item_obj = PurchaseOrderItem.objects.get(id=po_item_id)
+                except PurchaseOrderItem.DoesNotExist:
+                    po_item_obj = None
+
+            if it.get('tax_percent') is not None and str(it.get('tax_percent')).strip() != '':
+                tax_pct = Decimal(str(it.get('tax_percent')))
+            elif po_item_obj is not None:
+                tax_pct = Decimal(str(po_item_obj.tax_percent or 0))
+            else:
+                tax_pct = Decimal('0.00')
+
+            line_sub = acc_qty * price
+            line_tax = (line_sub * tax_pct / Decimal('100')).quantize(Decimal('0.01'))
+            grn_subtotal += line_sub
+            grn_tax_amount += line_tax
+
             grn_item = GRNItem.objects.create(
                 grn=grn,
                 item_id=item_id,
-                po_item_id=po_item_id,
+                po_item=po_item_obj,
                 ordered_quantity=ordered_qty,
                 received_quantity=rec_qty,
                 accepted_quantity=acc_qty,
                 rejected_quantity=rej_qty,
                 unit_price=price,
+                tax_percent=tax_pct,
                 remarks=remarks
             )
 
@@ -221,13 +288,14 @@ class GRNSerializer(serializers.ModelSerializer):
             )
 
             # Update PO item received quantity if linked
-            if po_item_id:
-                try:
-                    po_item = PurchaseOrderItem.objects.get(id=po_item_id)
-                    po_item.received_quantity += acc_qty
-                    po_item.save(update_fields=['received_quantity'])
-                except PurchaseOrderItem.DoesNotExist:
-                    pass
+            if po_item_obj:
+                po_item_obj.received_quantity += acc_qty
+                po_item_obj.save(update_fields=['received_quantity'])
+
+        grn.subtotal = grn_subtotal
+        grn.tax_amount = grn_tax_amount
+        grn.total_amount = grn_subtotal + grn_tax_amount
+        grn.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
 
         # Update PO status if linked
         if grn.purchase_order:

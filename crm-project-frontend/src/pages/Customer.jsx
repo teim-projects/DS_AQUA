@@ -129,21 +129,26 @@ export default function Customer() {
     setError(null);
 
     try {
-      const url = `${API_URL}?limit=1000`;
-      const res = await fetch(url, {
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      });
+      let nextUrl = `${API_URL}?limit=5000`;
+      const results = [];
+      while (nextUrl) {
+        const res = await fetch(nextUrl, {
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
 
-      if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new Error(`${res.status} ${res.statusText}${body ? " — " + body : ""}`);
+        if (!res.ok) {
+          const body = await res.text().catch(() => "");
+          throw new Error(`${res.status} ${res.statusText}${body ? " — " + body : ""}`);
+        }
+
+        const data = await res.json();
+        const pageItems = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : [];
+        results.push(...pageItems);
+        nextUrl = Array.isArray(data.results) ? (data.next || null) : null;
       }
-
-      const data = await res.json();
-      const results = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : [];
 
       const normalized = results.map((r) => ({
         ...r,

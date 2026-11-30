@@ -50,7 +50,15 @@ import AuditManagement from "./pages/AuditManagement";
 import { useUserRole } from "./hooks/useAuth";
 import { useTechnicianLocationTracker } from "./hooks/useTechnicianLocationTracker";
 import { getBaseApiUrl } from "./utils/apiConfig";
-import { getValidAccessToken, isUserLoggedIn } from "./utils/authUtils";
+import {
+  getValidAccessToken,
+  isUserLoggedIn,
+  isPublicAuthPath,
+  verifyBackendSession,
+  installBackendAuthGuard,
+} from "./utils/authUtils";
+
+installBackendAuthGuard(getBaseApiUrl());
 
 function ProtectedRoute({ children }) {
   const token = getValidAccessToken();
@@ -107,13 +115,31 @@ function AppRoutes() {
     return () => window.removeEventListener("authChange", handleAuthChange);
   }, []);
 
-  const noNavPaths = ["/login", "/register", "/forgot-password"];
+  useEffect(() => {
+    const baseApi = getBaseApiUrl();
+    const checkConnectivity = () => {
+      if (isUserLoggedIn() && !isPublicAuthPath(location.pathname)) {
+        verifyBackendSession(baseApi);
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        checkConnectivity();
+      }
+    };
+    window.addEventListener("focus", checkConnectivity);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("focus", checkConnectivity);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [location.pathname]);
+
   const isLoggedIn = isUserLoggedIn();
 
   const hideLayout =
     !isLoggedIn ||
-    noNavPaths.includes(location.pathname) ||
-    location.pathname.startsWith("/password-reset-confirm/");
+    isPublicAuthPath(location.pathname);
 
   const renderRoutes = () => (
     <Routes>
@@ -498,7 +524,10 @@ function AppRoutes() {
         }
       />
 
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      <Route
+        path="*"
+        element={isLoggedIn ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />}
+      />
     </Routes>
   );
 

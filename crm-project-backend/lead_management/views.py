@@ -29,7 +29,12 @@ class CustomerViewsets(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Customer.objects.all().order_by('-created_at')
+        queryset = (
+            Customer.objects
+            .select_related('sales_executive', 'lead', 'referred_by_customer')
+            .prefetch_related('projects', 'referred_leads')
+            .order_by('-created_at')
+        )
         if not is_admin_or_subadmin(user):
             queryset = queryset.filter(
                 Q(sales_executive=user) |
@@ -352,7 +357,7 @@ class LeadViewSet(viewsets.ModelViewSet):
         queryset = (
             lead_management.objects
             .select_related('assigned_executive', 'created_by', 'converted_to_customer', 'referred_by_customer')
-            .prefetch_related('followups')
+            .prefetch_related('followups__created_by', 'followups__faq_answers__faq', 'quotations')
             .annotate(
                 followup_priority=Case(
                     When(followup_date=today, then=Value(3)),
@@ -669,15 +674,111 @@ class LeadViewSet(viewsets.ModelViewSet):
         """Bulk import leads from an uploaded .xlsx, .xls, or .csv file."""
         import csv
         import datetime
+        import re
         import openpyxl
-        from .models import LeadSource, IndustryType, Priority, PipelineStage, LeadStatus
+        from django.contrib.auth import get_user_model
+        from .models import LeadSource, IndustryType, Priority, PipelineStage, LeadStatus, CustomerStatus
+
+        import_mode = str(request.data.get('import_mode') or request.POST.get('import_mode') or 'standard').strip().lower()
+        is_old_template = (
+            import_mode in ('old', 'old_template', 'legacy')
+            or str(request.data.get('old_template') or request.POST.get('old_template') or '').strip().lower() in ('true', '1', 'yes')
+        )
 
         uploaded_file = request.FILES.get('file')
         if not uploaded_file:
             return Response(
-                {"error": "No file uploaded. Please select an Excel (.xlsx, .xls) or CSV file."},
+                {"error": "No file uploaded. Please select an Excel (.xlsx) or CSV file."},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        def normalize_header_key(raw):
+            return re.sub(r'[_\s.]+', ' ', str(raw or "").strip().rstrip('*')).strip().lower()
+
+        # Header normalization map (supports both standard template and legacy Customer/Contact sheets)
+        HEADER_MAPPING = {
+            'company name': 'company_name',
+            'company': 'company_name',
+            'customer name': 'company_name',
+            'customer': 'company_name',
+            'client name': 'company_name',
+            'contact person': 'contact_person',
+            'contact name': 'contact_person',
+            'name': 'contact_person',
+            'mobile': 'mobile_number',
+            'mobile number': 'mobile_number',
+            'mobile no': 'mobile_number',
+            'contact number': 'mobile_number',
+            'contact no': 'mobile_number',
+            'phone': 'mobile_number',
+            'phone number': 'mobile_number',
+            'phone no': 'mobile_number',
+            'email': 'email_address',
+            'email address': 'email_address',
+            'city': 'city',
+            'state': 'state',
+            'address': 'address',
+            'lead source': 'lead_source',
+            'source': 'lead_source',
+            'industry': 'industry_type',
+            'industry type': 'industry_type',
+            'priority': 'priority',
+            'stage': 'pipeline_stage',
+            'pipeline stage': 'pipeline_stage',
+            'budget': 'expected_budget',
+            'expected budget': 'expected_budget',
+            'amount': 'amount',
+            'value': 'amount',
+            'closure date': 'expected_closure_date',
+            'expected closure date': 'expected_closure_date',
+            'followup date': 'followup_date',
+            'next followup date': 'followup_date',
+            'enquiry date': 'enquiry_date',
+            'lead date': 'enquiry_date',
+            'date': 'enquiry_date',
+            'gst': 'gst_number',
+            'gst number': 'gst_number',
+            'pan': 'pan_number',
+            'pan number': 'pan_number',
+            'msme': 'msme_number',
+            'msme number': 'msme_number',
+            'is tally user': 'is_tally_user',
+            'tally user': 'is_tally_user',
+            'tally number': 'tally_number',
+            'requirement': 'requirement_details',
+            'requirement details': 'requirement_details',
+            'remarks': 'remarks',
+            'remark': 'remarks',
+            'notes': 'remarks',
+            'feedback': 'remarks',
+            'feed back': 'remarks',
+            'product': 'product',
+            'products': 'product',
+            'product name': 'product',
+            'products name': 'product',
+            'product interested': 'product',
+            'products interested': 'product',
+            'item': 'product',
+            'items': 'product',
+        }
+
+        def detect_header_and_rows(raw_rows):
+            header_idx = 0
+            for r_idx, r in enumerate(raw_rows[:10]):
+                matches = sum(1 for cell in r if normalize_header_key(cell) in HEADER_MAPPING)
+                if matches >= 2:
+                    header_idx = r_idx
+                    break
+            headers = [str(cell or "").strip() for cell in raw_rows[header_idx]]
+            parsed_rows = []
+            for row_offset, row in enumerate(raw_rows[header_idx + 1:], start=header_idx + 2):
+                if any(cell is not None and str(cell).strip() != "" for cell in row):
+                    row_dict = {"__row_num__": row_offset}
+                    for idx, h in enumerate(headers):
+                        if h and idx < len(row):
+                            row_dict[h] = row[idx]
+                    parsed_rows.append(row_dict)
+            return parsed_rows
 
         filename = uploaded_file.name.lower()
         rows_data = []
@@ -690,22 +791,14 @@ class LeadViewSet(viewsets.ModelViewSet):
                 raw_rows = list(ws.iter_rows(values_only=True))
                 if not raw_rows:
                     return Response({"error": "The uploaded spreadsheet is empty."}, status=status.HTTP_400_BAD_REQUEST)
-                
-                headers = [str(cell or "").strip() for cell in raw_rows[0]]
-                for row in raw_rows[1:]:
-                    if any(cell is not None and str(cell).strip() != "" for cell in row):
-                        row_dict = {}
-                        for idx, h in enumerate(headers):
-                            if h and idx < len(row):
-                                row_dict[h] = row[idx]
-                        rows_data.append(row_dict)
+                rows_data = detect_header_and_rows(raw_rows)
 
             elif filename.endswith('.csv'):
                 content = uploaded_file.read().decode('utf-8-sig', errors='replace').splitlines()
-                reader = csv.DictReader(content)
-                for row in reader:
-                    if any(v and str(v).strip() for v in row.values()):
-                        rows_data.append(row)
+                raw_csv_rows = list(csv.reader(content))
+                if not raw_csv_rows:
+                    return Response({"error": "The uploaded CSV file is empty."}, status=status.HTTP_400_BAD_REQUEST)
+                rows_data = detect_header_and_rows(raw_csv_rows)
             else:
                 return Response(
                     {"error": "Unsupported file format. Please upload an Excel (.xlsx) or CSV (.csv) file."},
@@ -723,84 +816,22 @@ class LeadViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Header normalization map
-        HEADER_MAPPING = {
-            'company name': 'company_name',
-            'company': 'company_name',
-            'company_name': 'company_name',
-            'contact person': 'contact_person',
-            'contact_person': 'contact_person',
-            'contact name': 'contact_person',
-            'name': 'contact_person',
-            'mobile': 'mobile_number',
-            'mobile number': 'mobile_number',
-            'mobile_number': 'mobile_number',
-            'contact number': 'mobile_number',
-            'phone': 'mobile_number',
-            'phone number': 'mobile_number',
-            'email': 'email_address',
-            'email address': 'email_address',
-            'email_address': 'email_address',
-            'city': 'city',
-            'state': 'state',
-            'address': 'address',
-            'lead source': 'lead_source',
-            'source': 'lead_source',
-            'lead_source': 'lead_source',
-            'industry': 'industry_type',
-            'industry type': 'industry_type',
-            'industry_type': 'industry_type',
-            'priority': 'priority',
-            'stage': 'pipeline_stage',
-            'pipeline stage': 'pipeline_stage',
-            'pipeline_stage': 'pipeline_stage',
-            'budget': 'expected_budget',
-            'expected budget': 'expected_budget',
-            'expected_budget': 'expected_budget',
-            'amount': 'amount',
-            'value': 'amount',
-            'closure date': 'expected_closure_date',
-            'expected closure date': 'expected_closure_date',
-            'expected_closure_date': 'expected_closure_date',
-            'followup date': 'followup_date',
-            'next followup date': 'followup_date',
-            'followup_date': 'followup_date',
-            'enquiry date': 'enquiry_date',
-            'lead date': 'enquiry_date',
-            'date': 'enquiry_date',
-            'enquiry_date': 'enquiry_date',
-            'gst': 'gst_number',
-            'gst number': 'gst_number',
-            'gst_number': 'gst_number',
-            'pan': 'pan_number',
-            'pan number': 'pan_number',
-            'pan_number': 'pan_number',
-            'msme': 'msme_number',
-            'msme number': 'msme_number',
-            'msme_number': 'msme_number',
-            'is tally user': 'is_tally_user',
-            'is_tally_user': 'is_tally_user',
-            'tally user': 'is_tally_user',
-            'tally number': 'tally_number',
-            'tally_number': 'tally_number',
-            'requirement': 'requirement_details',
-            'requirement details': 'requirement_details',
-            'requirement_details': 'requirement_details',
-            'remarks': 'remarks',
-            'remark': 'remarks',
-            'notes': 'remarks',
-            'product': 'product',
-            'products': 'product',
-            'product name': 'product',
-            'product_name': 'product',
-            'products name': 'product',
-            'product interested': 'product',
-            'products interested': 'product',
-            'product_interested': 'product',
-            'products_interested': 'product',
-            'item': 'product',
-            'items': 'product',
-        }
+        def extract_phone_10(raw_val):
+            if raw_val is None:
+                return ""
+            if isinstance(raw_val, int):
+                s = str(raw_val)
+            elif isinstance(raw_val, float):
+                s = str(int(raw_val)) if raw_val.is_integer() else str(raw_val)
+            else:
+                s = str(raw_val).strip()
+                if s.endswith('.0') and s[:-2].isdigit():
+                    s = s[:-2]
+            for part in re.split(r'[/,;\n|]+', s):
+                digs = "".join(filter(str.isdigit, part))
+                if len(digs) >= 10:
+                    return digs[-10:]
+            return ""
 
         # Date parser helper
         def parse_date(val):
@@ -867,43 +898,56 @@ class LeadViewSet(viewsets.ModelViewSet):
 
         batch_mobile_set = set()
         leads_to_create = []
+        ignored_duplicates = []
         errors = []
 
         user = request.user
         default_assigned = user if not is_admin_or_subadmin(user) else None
+        UserModel = get_user_model()
+        superuser_user = (
+            UserModel.objects.filter(is_superuser=True, is_active=True).order_by('id').first()
+            or UserModel.objects.filter(is_superuser=True).order_by('id').first()
+        )
+        row_assigned_exec = (superuser_user or default_assigned or user) if is_old_template else default_assigned
 
         for idx, row in enumerate(rows_data, 1):
-            row_num = idx + 1  # 1-based, considering header is row 1
-            
+            row_num = row.get("__row_num__") or (idx + 1)
+
             # Normalize row keys
             norm_data = {}
             for k, v in row.items():
-                clean_k = str(k).strip().rstrip('*').strip().lower()
+                if k == "__row_num__":
+                    continue
+                clean_k = normalize_header_key(k)
                 field_name = HEADER_MAPPING.get(clean_k)
                 if field_name:
                     norm_data[field_name] = v
 
             comp_name = str(norm_data.get('company_name') or "").strip()
             contact_p = str(norm_data.get('contact_person') or "").strip()
-            mobile_raw = str(norm_data.get('mobile_number') or "").strip()
+            mobile_raw_val = norm_data.get('mobile_number')
+            if isinstance(mobile_raw_val, float) and mobile_raw_val.is_integer():
+                mobile_raw = str(int(mobile_raw_val))
+            else:
+                mobile_raw = str(mobile_raw_val or "").strip()
 
             # Skip sample row if exact match
             if comp_name.lower() == "acme corporation" and mobile_raw == "9876543210":
                 continue
 
-            # Validate Required Fields: either company name or contact person, and mobile
+            # Validate Required Fields: either company name or contact person
             if not comp_name and not contact_p:
                 errors.append({
                     "row": row_num,
                     "company_name": comp_name or "-",
                     "mobile_number": mobile_raw or "-",
-                    "error": "Either Company Name or Contact Person is required."
+                    "error": "Customer / Company Name is required." if is_old_template else "Either Company Name or Contact Person is required."
                 })
                 continue
 
             # Validate Mobile
-            digits = "".join(filter(str.isdigit, mobile_raw))
-            if not digits or len(digits) < 10:
+            target_10 = extract_phone_10(mobile_raw_val)
+            if not target_10 or len(target_10) < 10:
                 errors.append({
                     "row": row_num,
                     "company_name": comp_name or contact_p,
@@ -912,32 +956,46 @@ class LeadViewSet(viewsets.ModelViewSet):
                 })
                 continue
 
-            target_10 = digits[-10:]
-
             # Check duplicate against existing DB
             if target_10 in existing_mobile_map:
                 dup_info = existing_mobile_map[target_10]
-                errors.append({
-                    "row": row_num,
-                    "company_name": comp_name or contact_p,
-                    "mobile_number": mobile_raw,
-                    "error": f"Mobile already exists in CRM (assigned to {dup_info['owner_name']})."
-                })
+                if is_old_template:
+                    ignored_duplicates.append({
+                        "row": row_num,
+                        "company_name": comp_name or contact_p,
+                        "mobile_number": target_10,
+                        "reason": "Already exists in CRM"
+                    })
+                else:
+                    errors.append({
+                        "row": row_num,
+                        "company_name": comp_name or contact_p,
+                        "mobile_number": mobile_raw,
+                        "error": f"Mobile already exists in CRM (assigned to {dup_info['owner_name']})."
+                    })
                 continue
 
             # Check duplicate within this import file batch
             if target_10 in batch_mobile_set:
-                errors.append({
-                    "row": row_num,
-                    "company_name": comp_name or contact_p,
-                    "mobile_number": mobile_raw,
-                    "error": "Duplicate mobile number within this uploaded file."
-                })
+                if is_old_template:
+                    ignored_duplicates.append({
+                        "row": row_num,
+                        "company_name": comp_name or contact_p,
+                        "mobile_number": target_10,
+                        "reason": "Duplicate number in uploaded file"
+                    })
+                else:
+                    errors.append({
+                        "row": row_num,
+                        "company_name": comp_name or contact_p,
+                        "mobile_number": mobile_raw,
+                        "error": "Duplicate mobile number within this uploaded file."
+                    })
                 continue
 
             batch_mobile_set.add(target_10)
 
-            # Validate Product (Mandatory - must match an existing product in our system)
+            # Product handling: skipped/optional in Old Template mode, mandatory in Standard mode
             raw_prod_val = norm_data.get('product')
             matched_product_names = []
 
@@ -949,8 +1007,9 @@ class LeadViewSet(viewsets.ModelViewSet):
                 for token in tokens:
                     matched_prod = prod_lookup.get(token) or prod_lookup.get(token.lower())
                     if not matched_prod:
-                        product_error = f"Product '{token}' does not exist in our system. Product name must match our CRM products exactly."
-                        break
+                        if not is_old_template:
+                            product_error = f"Product '{token}' does not exist in our system. Product name must match our CRM products exactly."
+                            break
                     else:
                         if matched_prod.name not in matched_product_names:
                             matched_product_names.append(matched_prod.name)
@@ -963,7 +1022,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                         "error": product_error
                     })
                     continue
-            else:
+            elif not is_old_template:
                 errors.append({
                     "row": row_num,
                     "company_name": comp_name or contact_p,
@@ -1015,7 +1074,8 @@ class LeadViewSet(viewsets.ModelViewSet):
                 industry_type=ind_val,
                 priority=prio_val,
                 pipeline_stage=stage_val,
-                status=LeadStatus.OPEN,
+                status=LeadStatus.CLOSE_WIN if is_old_template else LeadStatus.OPEN,
+                is_converted=True if is_old_template else False,
                 expected_budget=str(norm_data.get('expected_budget') or "").strip() or None,
                 amount=amount_val,
                 expected_closure_date=closure_d,
@@ -1029,23 +1089,108 @@ class LeadViewSet(viewsets.ModelViewSet):
                 requirement_details=str(norm_data.get('requirement_details') or "").strip() or None,
                 remarks=str(norm_data.get('remarks') or "").strip() or None,
                 created_by=user,
-                assigned_executive=default_assigned,
+                assigned_executive=row_assigned_exec,
             )
             leads_to_create.append(lead_inst)
 
-        # Bulk save
+        # Save leads (and auto-convert to Customer in Old Template mode)
+        converted_count = 0
         if leads_to_create:
             with transaction.atomic():
-                lead_management.objects.bulk_create(leads_to_create)
+                if not is_old_template:
+                    lead_management.objects.bulk_create(leads_to_create)
+                else:
+                    existing_customer_map = {}
+                    for c in Customer.objects.exclude(contact_number__isnull=True).exclude(contact_number=""):
+                        c_10 = extract_phone_10(c.contact_number)
+                        if c_10 and c_10 not in existing_customer_map:
+                            existing_customer_map[c_10] = c
+
+                    used_codes = set(Customer.objects.values_list('customer_code', flat=True))
+                    max_num = 0
+                    for code in used_codes:
+                        if code and code.startswith('C'):
+                            try:
+                                num = int(code[1:])
+                                if num > max_num:
+                                    max_num = num
+                            except (ValueError, TypeError):
+                                pass
+                    next_cust_num = max_num + 1
+
+                    for lead_inst in leads_to_create:
+                        lead_inst.save()
+                        cust = existing_customer_map.get(lead_inst.mobile_number)
+                        resolved_prods = [
+                            {"product": p, "value": float(lead_inst.amount) if lead_inst.amount else None}
+                            for p in (lead_inst.product_interested or [])
+                        ]
+                        if cust:
+                            upd_fields = []
+                            if not cust.lead:
+                                cust.lead = lead_inst
+                                upd_fields.append('lead')
+                            if not cust.sales_executive and lead_inst.assigned_executive:
+                                cust.sales_executive = lead_inst.assigned_executive
+                                upd_fields.append('sales_executive')
+                            if not cust.billing_address and lead_inst.address:
+                                cust.billing_address = lead_inst.address
+                                upd_fields.append('billing_address')
+                            if upd_fields:
+                                cust.save(update_fields=upd_fields)
+                        else:
+                            c_code = f"C{next_cust_num:03d}"
+                            while c_code in used_codes:
+                                next_cust_num += 1
+                                c_code = f"C{next_cust_num:03d}"
+                            used_codes.add(c_code)
+                            next_cust_num += 1
+
+                            cust = Customer.objects.create(
+                                customer_code=c_code,
+                                lead=lead_inst,
+                                name=lead_inst.company_name or lead_inst.contact_person or "Unknown",
+                                contact_person=lead_inst.contact_person or "",
+                                contact_number=lead_inst.mobile_number or "",
+                                email=lead_inst.email_address,
+                                city=lead_inst.city or "",
+                                state=lead_inst.state or "",
+                                billing_address=lead_inst.address or "",
+                                industry_category=lead_inst.industry_type or "other",
+                                lead_source=lead_inst.lead_source or "other",
+                                product_purchased=resolved_prods,
+                                project_value=lead_inst.amount if lead_inst.amount else None,
+                                sales_executive=lead_inst.assigned_executive,
+                                customer_status=CustomerStatus.ACTIVE,
+                            )
+                            if lead_inst.mobile_number:
+                                existing_customer_map[lead_inst.mobile_number] = cust
+
+                        lead_inst.converted_to_customer = cust
+                        lead_inst.is_converted = True
+                        lead_inst.status = LeadStatus.CLOSE_WIN
+                        lead_inst.save(update_fields=['converted_to_customer', 'is_converted', 'status'])
+                        converted_count += 1
+
+        if is_old_template:
+            summary_msg = f"Imported & converted {len(leads_to_create)} lead(s) to Customers."
+            if ignored_duplicates:
+                summary_msg += f" Ignored {len(ignored_duplicates)} duplicate number(s)."
+        else:
+            summary_msg = f"Successfully imported {len(leads_to_create)} lead(s)." if leads_to_create else "No leads were imported."
 
         return Response({
             "success": True,
-            "message": f"Successfully imported {len(leads_to_create)} lead(s)." if leads_to_create else "No leads were imported.",
+            "import_mode": "old_template" if is_old_template else "standard",
+            "message": summary_msg,
             "total_rows": len(rows_data),
             "imported_count": len(leads_to_create),
+            "converted_count": converted_count,
+            "ignored_duplicates_count": len(ignored_duplicates),
+            "ignored_duplicates": ignored_duplicates,
             "failed_count": len(errors),
             "errors": errors
-        }, status=status.HTTP_200_OK if leads_to_create or not errors else status.HTTP_400_BAD_REQUEST)
+        }, status=status.HTTP_200_OK if (leads_to_create or ignored_duplicates or not errors) else status.HTTP_400_BAD_REQUEST)
 
     @action(detail=True, methods=['post'], url_path='convert-to-customer')
     @transaction.atomic

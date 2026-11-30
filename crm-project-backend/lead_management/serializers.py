@@ -113,16 +113,20 @@ class CustomerSerializer(serializers.ModelSerializer):
     has_project = serializers.SerializerMethodField()
 
     def get_has_project(self, obj):
-        return obj.projects.exists()
+        return len(list(obj.projects.all())) > 0
 
     referral_points = serializers.SerializerMethodField()
     referred_leads = serializers.SerializerMethodField()
 
     def get_referral_points(self, obj):
-        return obj.referred_leads.count()
+        return len(list(obj.referred_leads.all()))
 
     def get_referred_leads(self, obj):
-        leads = obj.referred_leads.all().order_by('-created_at')
+        leads = sorted(
+            obj.referred_leads.all(),
+            key=lambda l: l.created_at.timestamp() if getattr(l, 'created_at', None) else 0,
+            reverse=True,
+        )
         return [
             {
                 'id': l.id,
@@ -161,28 +165,36 @@ class CustomerSerializer(serializers.ModelSerializer):
                 )
         return value
 
+    def _get_product_name_map(self):
+        cache = getattr(self, "_product_name_map", None)
+        if cache is None:
+            from product_management.models import Product
+            cache = {p.id: p.name for p in Product.objects.only("id", "name")}
+            self._product_name_map = cache
+        return cache
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         raw_purchased = instance.product_purchased
         if raw_purchased and isinstance(raw_purchased, list):
-            from product_management.models import Product
+            prod_map = self._get_product_name_map()
             resolved = []
             for item in raw_purchased:
                 if isinstance(item, dict):
                     p_name = item.get("product") or item.get("name") or item.get("product_name") or ""
                     p_str = str(p_name).strip()
                     if p_str.isdigit():
-                        p_obj = Product.objects.filter(id=int(p_str)).first()
-                        if p_obj:
+                        resolved_name = prod_map.get(int(p_str))
+                        if resolved_name:
                             item_copy = dict(item)
-                            item_copy["product"] = p_obj.name
+                            item_copy["product"] = resolved_name
                             resolved.append(item_copy)
                     elif p_str:
                         resolved.append(item)
                 elif isinstance(item, (int, float)) or (isinstance(item, str) and str(item).strip().isdigit()):
-                    p_obj = Product.objects.filter(id=int(str(item).strip())).first()
-                    if p_obj:
-                        resolved.append({"product": p_obj.name, "value": None})
+                    resolved_name = prod_map.get(int(str(item).strip()))
+                    if resolved_name:
+                        resolved.append({"product": resolved_name, "value": None})
                 elif isinstance(item, str) and item.strip() and not item.strip().isdigit():
                     resolved.append({"product": item.strip(), "value": None})
             data['product_purchased'] = resolved
@@ -380,23 +392,36 @@ class LeadSerializer(serializers.ModelSerializer):
     followups = LeadFollowUpSerializer(many=True, read_only=True)
     ready_to_send_quotation = serializers.SerializerMethodField()
 
+    def _get_quotation_phone_digits(self):
+        cache = getattr(self, "_quotation_phone_digits_cache", None)
+        if cache is None:
+            from quotation.models import Quotation
+            exact_set = set()
+            last10_set = set()
+            for num in Quotation.objects.exclude(mobile_number__isnull=True).exclude(mobile_number="").values_list("mobile_number", flat=True):
+                d = "".join(filter(str.isdigit, str(num)))
+                if d:
+                    exact_set.add(d)
+                    if len(d) >= 10:
+                        last10_set.add(d[-10:])
+            cache = (exact_set, last10_set)
+            self._quotation_phone_digits_cache = cache
+        return cache
+
     def get_ready_to_send_quotation(self, obj):
-        has_ready_followup = obj.followups.filter(ready_to_send_quotation=True).exists()
+        has_ready_followup = any(getattr(f, "ready_to_send_quotation", False) for f in obj.followups.all())
         if not has_ready_followup:
             return False
 
-        from quotation.models import Quotation
-
-        if obj.quotations.exists():
+        if len(list(obj.quotations.all())) > 0:
             return False
 
         if obj.mobile_number:
             digits = "".join(filter(str.isdigit, str(obj.mobile_number)))
             if digits:
-                for q in Quotation.objects.exclude(mobile_number__isnull=True).exclude(mobile_number=""):
-                    q_digits = "".join(filter(str.isdigit, str(q.mobile_number)))
-                    if q_digits and (q_digits == digits or (len(digits) >= 10 and len(q_digits) >= 10 and digits[-10:] == q_digits[-10:])):
-                        return False
+                exact_set, last10_set = self._get_quotation_phone_digits()
+                if digits in exact_set or (len(digits) >= 10 and digits[-10:] in last10_set):
+                    return False
 
         return True
 

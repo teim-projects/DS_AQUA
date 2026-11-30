@@ -2,12 +2,14 @@ from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from django.http import HttpResponse
 from django.db.models import Sum, Count, Q, F, DecimalField, ExpressionWrapper
 from django.db import transaction
 from django.utils import timezone
 from decimal import Decimal
 
 from .models import Vendor, InventoryItem, PurchaseOrder, PurchaseOrderItem, GRN, GRNItem, StockTransaction
+from .utils.pdf_generator import generate_purchase_order_pdf, generate_grn_pdf
 from .serializers import (
     VendorSerializer,
     InventoryItemSerializer,
@@ -15,6 +17,15 @@ from .serializers import (
     GRNSerializer,
     StockTransactionSerializer
 )
+
+
+def _pdf_http_response(request, pdf_bytes, filename):
+    disposition = request.query_params.get('disposition', 'inline')
+    if disposition not in ('inline', 'attachment'):
+        disposition = 'inline'
+    response = HttpResponse(pdf_bytes, content_type='application/pdf')
+    response['Content-Disposition'] = f'{disposition}; filename="{filename}"'
+    return response
 
 
 class VendorViewSet(viewsets.ModelViewSet):
@@ -624,6 +635,16 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
         po.save(update_fields=['status', 'updated_at'])
         return Response({'message': f'PO status changed to {new_status}', 'po': PurchaseOrderSerializer(po).data})
 
+    @action(detail=True, methods=['get'], url_path='pdf')
+    def pdf(self, request, pk=None):
+        po = self.get_object()
+        try:
+            pdf_bytes = generate_purchase_order_pdf(po)
+            safe_num = str(po.po_number or po.id).replace('/', '_')
+            return _pdf_http_response(request, pdf_bytes, f'Purchase_Order_{safe_num}.pdf')
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
 
 class GRNViewSet(viewsets.ModelViewSet):
     queryset = GRN.objects.all().select_related('vendor', 'purchase_order', 'created_by').prefetch_related('items__item').order_by('-created_at')
@@ -641,6 +662,16 @@ class GRNViewSet(viewsets.ModelViewSet):
         if po_id:
             qs = qs.filter(purchase_order_id=po_id)
         return qs
+
+    @action(detail=True, methods=['get'], url_path='pdf')
+    def pdf(self, request, pk=None):
+        grn = self.get_object()
+        try:
+            pdf_bytes = generate_grn_pdf(grn)
+            safe_num = str(grn.grn_number or grn.id).replace('/', '_')
+            return _pdf_http_response(request, pdf_bytes, f'GRN_{safe_num}.pdf')
+        except Exception as e:
+            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class StockTransactionViewSet(viewsets.ReadOnlyModelViewSet):

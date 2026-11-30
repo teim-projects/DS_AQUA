@@ -11,9 +11,12 @@ import {
   RefreshCw,
   X,
   PlusCircle,
-  FileText
+  FileText,
+  Eye,
+  Download
 } from "lucide-react";
 import { getBaseApiUrl } from "../../utils/apiConfig";
+import { openPdfDocument, downloadPdfDocument } from "../../utils/pdfActions";
 import TableView from "../TableView";
 
 export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab, baseApi: propBaseApi }) {
@@ -412,6 +415,27 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
     }
   ], []);
 
+  const handleViewPOPdf = useCallback(
+    (po) =>
+      openPdfDocument({
+        url: `${baseApi}/inventory/purchase-orders/${po.id}/pdf/?disposition=inline`,
+        loadingTitle: "Preparing Purchase Order PDF...",
+        errorText: "Failed to render Purchase Order PDF.",
+      }),
+    [baseApi]
+  );
+
+  const handleDownloadPOPdf = useCallback(
+    (po) =>
+      downloadPdfDocument({
+        url: `${baseApi}/inventory/purchase-orders/${po.id}/pdf/?disposition=attachment`,
+        filename: `Purchase_Order_${String(po.po_number || po.id).replace(/\//g, "_")}.pdf`,
+        loadingTitle: "Downloading Purchase Order PDF...",
+        errorText: "Failed to download Purchase Order PDF.",
+      }),
+    [baseApi]
+  );
+
   const actionsRenderer = useCallback((po) => (
     <div className="flex items-center justify-center gap-1 whitespace-nowrap">
       {po.status !== "RECEIVED" && po.status !== "CANCELLED" && (
@@ -427,11 +451,29 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
       )}
 
       <button
+        type="button"
+        onClick={() => handleViewPOPdf(po)}
+        className="p-1 bg-slate-100 hover:bg-sky-100 text-slate-600 hover:text-sky-700 rounded transition-all duration-150 shadow-2xs cursor-pointer"
+        title="View Purchase Order (PDF)"
+      >
+        <Eye className="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => handleDownloadPOPdf(po)}
+        className="p-1 bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-700 rounded transition-all duration-150 shadow-2xs cursor-pointer"
+        title="Download Purchase Order PDF"
+      >
+        <Download className="w-3.5 h-3.5" />
+      </button>
+
+      <button
         onClick={() => setViewingPO(po)}
         className="px-2 py-0.5 text-xs font-medium rounded border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
         title="View PO Details"
       >
-        View
+        Details
       </button>
 
       {po.status === "DRAFT" && (
@@ -444,7 +486,7 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
         </button>
       )}
     </div>
-  ), [onNavigateTab]);
+  ), [onNavigateTab, handleViewPOPdf, handleDownloadPOPdf]);
 
   return (
     <div className="space-y-3.5 font-sans antialiased text-slate-800">
@@ -598,7 +640,7 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
 
       {/* CREATE PURCHASE ORDER MODAL (SPACIOUS FULL SIZE) */}
       {isCreateOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in overflow-y-auto">
+        <div className="fixed inset-0 z-50 lg:pl-64 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in overflow-y-auto">
           <div className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-4xl w-full mx-auto my-6 relative max-h-[92vh] flex flex-col overflow-hidden">
             <div className="sticky top-0 bg-white z-10 border-b border-slate-100 px-6 py-4 flex justify-between items-center">
               <div className="flex items-center gap-3">
@@ -696,13 +738,13 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                   <div className="p-3.5 space-y-2.5">
                     {formData.items.map((row, idx) => {
                       const rowTotal =
-                        Number(row.quantity) * Number(row.unit_price) * (1 + Number(row.tax_percent) / 100);
+                        (Number(row.quantity) || 0) * (Number(row.unit_price) || 0) * (1 + (Number(row.tax_percent) || 0) / 100);
                       return (
                         <div
                           key={idx}
-                          className="grid grid-cols-12 gap-3 items-center bg-slate-50/60 p-3 rounded-lg border border-slate-100 text-xs"
+                          className="grid grid-cols-12 gap-2.5 items-center bg-slate-50/60 p-3 rounded-lg border border-slate-100 text-xs"
                         >
-                          <div className="col-span-5 space-y-1">
+                          <div className="col-span-12 sm:col-span-4 space-y-1">
                             <label className="block text-[11px] font-semibold text-slate-600">
                               Item
                             </label>
@@ -720,7 +762,7 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                             </select>
                           </div>
 
-                          <div className="col-span-2 space-y-1">
+                          <div className="col-span-4 sm:col-span-2 space-y-1">
                             <label className="block text-[11px] font-semibold text-slate-600">
                               Qty
                             </label>
@@ -729,11 +771,11 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                               min="1"
                               value={row.quantity}
                               onChange={(e) => handleItemChange(idx, "quantity", e.target.value)}
-                              className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-right font-semibold"
+                              className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-right font-semibold"
                             />
                           </div>
 
-                          <div className="col-span-2 space-y-1">
+                          <div className="col-span-4 sm:col-span-2 space-y-1">
                             <label className="block text-[11px] font-semibold text-slate-600">
                               Price (₹)
                             </label>
@@ -743,11 +785,26 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                               min="0"
                               value={row.unit_price}
                               onChange={(e) => handleItemChange(idx, "unit_price", e.target.value)}
-                              className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-right"
+                              className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-right"
                             />
                           </div>
 
-                          <div className="col-span-2 text-right space-y-1">
+                          <div className="col-span-4 sm:col-span-1 space-y-1">
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              GST %
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max="100"
+                              value={row.tax_percent}
+                              onChange={(e) => handleItemChange(idx, "tax_percent", e.target.value)}
+                              className="w-full px-2 py-2 text-xs bg-white border border-slate-200 rounded-lg text-right font-semibold text-slate-800"
+                            />
+                          </div>
+
+                          <div className="col-span-10 sm:col-span-2 text-right space-y-1">
                             <label className="block text-[11px] font-semibold text-slate-600">
                               Total
                             </label>
@@ -756,7 +813,7 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                             </span>
                           </div>
 
-                          <div className="col-span-1 text-center">
+                          <div className="col-span-2 sm:col-span-1 text-center">
                             {formData.items.length > 1 && (
                               <button
                                 type="button"
@@ -779,7 +836,7 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                       <span className="font-semibold">₹{calculatedTotals.subtotal.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between w-64 text-slate-600">
-                      <span>Tax (18%):</span>
+                      <span>GST / Tax Total:</span>
                       <span className="font-semibold">₹{calculatedTotals.taxAmount.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between w-64 text-sm font-bold text-slate-900 border-t border-slate-200 pt-1 mt-1">
@@ -826,7 +883,7 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
 
       {/* VIEW PURCHASE ORDER MODAL */}
       {viewingPO && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in overflow-y-auto">
+        <div className="fixed inset-0 z-50 lg:pl-64 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in overflow-y-auto">
           <div className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-2xl w-full mx-auto my-6 relative max-h-[90vh] flex flex-col overflow-hidden">
             <div className="sticky top-0 bg-white z-10 border-b border-slate-100 px-6 py-4 flex justify-between items-center">
               <div className="flex items-center gap-2">
@@ -836,12 +893,30 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                 </span>
                 {getStatusBadge(viewingPO.status)}
               </div>
-              <button
-                onClick={() => setViewingPO(null)}
-                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
-              >
-                <X size={20} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleViewPOPdf(viewingPO)}
+                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-sky-100 text-slate-600 hover:text-sky-700 transition-colors cursor-pointer"
+                  title="View Purchase Order (PDF)"
+                >
+                  <Eye className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPOPdf(viewingPO)}
+                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-700 transition-colors cursor-pointer"
+                  title="Download Purchase Order PDF"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setViewingPO(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <X size={20} />
+                </button>
+              </div>
             </div>
 
             <div className="p-6 overflow-y-auto space-y-4 text-sm text-slate-700">
@@ -876,33 +951,52 @@ export default function PurchaseOrderView({ onRefreshParentCounts, onNavigateTab
                         <th className="px-3 py-2 text-right">Ordered</th>
                         <th className="px-3 py-2 text-right">Received</th>
                         <th className="px-3 py-2 text-right">Price</th>
+                        <th className="px-3 py-2 text-right">GST %</th>
                         <th className="px-3 py-2 text-right">Total</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {viewingPO.items?.map((it) => (
-                        <tr key={it.id}>
-                          <td className="px-3 py-2 font-medium text-slate-800">
-                            {it.item_name} <span className="font-mono text-slate-400">({it.item_code})</span>
-                          </td>
-                          <td className="px-3 py-2 text-right font-semibold">{it.quantity}</td>
-                          <td className="px-3 py-2 text-right font-semibold text-emerald-600">
-                            {it.received_quantity || 0}
-                          </td>
-                          <td className="px-3 py-2 text-right">₹{Number(it.unit_price).toFixed(2)}</td>
-                          <td className="px-3 py-2 text-right font-bold">₹{Number(it.total_amount).toFixed(2)}</td>
-                        </tr>
-                      ))}
+                      {viewingPO.items?.map((it) => {
+                        const qty = Number(it.quantity) || 0;
+                        const price = Number(it.unit_price) || 0;
+                        const taxPct = Number(it.tax_percent) || 0;
+                        const lineSub = it.total_price !== undefined ? Number(it.total_price) : qty * price;
+                        const lineTot = lineSub + lineSub * (taxPct / 100);
+                        return (
+                          <tr key={it.id}>
+                            <td className="px-3 py-2 font-medium text-slate-800">
+                              {it.item_name} <span className="font-mono text-slate-400">({it.item_code})</span>
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold">{it.quantity}</td>
+                            <td className="px-3 py-2 text-right font-semibold text-emerald-600">
+                              {it.received_quantity || 0}
+                            </td>
+                            <td className="px-3 py-2 text-right">₹{price.toFixed(2)}</td>
+                            <td className="px-3 py-2 text-right">{taxPct}%</td>
+                            <td className="px-3 py-2 text-right font-bold">₹{lineTot.toFixed(2)}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               </div>
 
-              <div className="flex justify-between items-center bg-sky-50/50 p-4 rounded-xl border border-sky-100">
-                <span className="font-bold text-slate-700">Total Order Valuation:</span>
-                <span className="text-base font-extrabold text-sky-800">
-                  ₹{Number(viewingPO.total_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </span>
+              <div className="bg-sky-50/50 p-4 rounded-xl border border-sky-100 space-y-1.5 text-xs">
+                <div className="flex justify-between text-slate-600">
+                  <span>Subtotal (Excl. GST):</span>
+                  <span className="font-semibold">₹{Number(viewingPO.subtotal || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>GST / Tax Total:</span>
+                  <span className="font-semibold">₹{Number(viewingPO.tax_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                </div>
+                <div className="flex justify-between items-center pt-1.5 border-t border-sky-200/70">
+                  <span className="font-bold text-slate-800 text-sm">Total Order Valuation:</span>
+                  <span className="text-base font-extrabold text-sky-800">
+                    ₹{Number(viewingPO.total_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
               </div>
 
               {viewingPO.status !== "RECEIVED" && viewingPO.status !== "CANCELLED" && (

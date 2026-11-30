@@ -366,7 +366,7 @@ export default function Sidebar({ children }) {
   };
 
   const filteredItems = React.useMemo(() => {
-    if (loadingRole && !userInfo) return [];
+    if (!userInfo) return [];
 
     const rName = (userRole?.name || userInfo?.role_name || userInfo?.role?.name || "").toLowerCase();
     const isTech = rName === "technician" || rName.includes("technician") || Boolean(userInfo?.is_technician);
@@ -615,7 +615,7 @@ const Navbar = ({
   const navigate = useNavigate();
   const location = useLocation();
   const baseApi = getBaseApiUrl();
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(getValidAccessToken()));
   const [searchQuery, setSearchQuery] = useState("");
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
@@ -641,13 +641,16 @@ const Navbar = ({
       );
       if (res.ok) {
         setIsAuthenticated(true);
-      } else if (res.status === 401) {
+      } else if (res.status === 401 || res.status === 502 || res.status === 503 || res.status === 504) {
         handleLogout();
       }
     } catch (e) {
-      console.warn("Session check temporary failure:", e);
+      if (e?.name !== "AbortError") {
+        console.warn("Backend unreachable or session check failed:", e);
+        handleLogout();
+      }
     }
-  }, [handleLogout]);
+  }, [baseApi, handleLogout]);
 
   useEffect(() => {
     const publicPaths = ["/login", "/register"];

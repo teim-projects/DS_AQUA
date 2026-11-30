@@ -54,17 +54,17 @@ export default function Dashboard() {
   const roleName = (userRole?.name || userInfo?.role_name || userInfo?.role?.name || "").toLowerCase();
   const isTechnicianUser = roleName === "technician" || roleName.includes("technician") || Boolean(userInfo?.is_technician);
 
-  const LEADS_ENDPOINT = `${BASE_API}/lead/lead/`;
-  const CUSTOMERS_ENDPOINT = `${BASE_API}/lead/customer/`;
-  const FOLLOWUPS_ENDPOINT = `${BASE_API}/lead/lead-followups/`;
-  const QUOTATIONS_ENDPOINT = `${BASE_API}/quotation/quotation/`;
-  const AMC_ENDPOINT_1 = `${BASE_API}/lead/amc/contracts/?limit=1000`;
-  const AMC_ENDPOINT_2 = `${BASE_API}/amc/contracts/?limit=1000`;
-  const PRODUCTS_ENDPOINT = `${BASE_API}/product/products/`;
-  const CATEGORIES_ENDPOINT = `${BASE_API}/product/categories/`;
+  const LEADS_ENDPOINT = `${BASE_API}/lead/lead/?limit=5000`;
+  const CUSTOMERS_ENDPOINT = `${BASE_API}/lead/customer/?limit=5000`;
+  const FOLLOWUPS_ENDPOINT = `${BASE_API}/lead/lead-followups/?limit=5000`;
+  const QUOTATIONS_ENDPOINT = `${BASE_API}/quotation/quotation/?limit=5000`;
+  const AMC_ENDPOINT_1 = `${BASE_API}/lead/amc/contracts/?limit=5000`;
+  const AMC_ENDPOINT_2 = `${BASE_API}/amc/contracts/?limit=5000`;
+  const PRODUCTS_ENDPOINT = `${BASE_API}/product/products/?limit=5000`;
+  const CATEGORIES_ENDPOINT = `${BASE_API}/product/categories/?limit=5000`;
   const ROLES_ENDPOINT = `${BASE_API}/auth/roles/`;
-  const STAFF_ENDPOINT = `${BASE_API}/auth/staff/`;
-  const PROJECTS_ENDPOINT = `${BASE_API}/lead/projects/?limit=1000`;
+  const STAFF_ENDPOINT = `${BASE_API}/auth/staff/?limit=5000`;
+  const PROJECTS_ENDPOINT = `${BASE_API}/lead/projects/?limit=5000`;
 
   const getTodayString = () => new Date().toISOString().split("T")[0];
 
@@ -115,7 +115,7 @@ export default function Dashboard() {
     });
   };
 
-  // 1. Fetch raw dashboard datasets
+  // 1. Fetch raw dashboard datasets (all pages, independent setters so no single slow request blocks others)
   const fetchDashboardData = useCallback(async (isManualRefresh = false) => {
     const token =
       localStorage.getItem("access") ||
@@ -124,6 +124,34 @@ export default function Dashboard() {
       localStorage.getItem("authToken") ||
       "";
 
+    const headers = {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    const fetchAllPages = async (initialUrl, fallbackUrl = null) => {
+      let nextUrl = initialUrl;
+      const items = [];
+      let isFirst = true;
+      while (nextUrl) {
+        let res = await fetch(nextUrl, { headers });
+        if (isFirst && !res.ok && fallbackUrl) {
+          res = await fetch(fallbackUrl, { headers });
+        }
+        isFirst = false;
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          items.push(...data);
+          break;
+        }
+        const pageResults = Array.isArray(data.results) ? data.results : [];
+        items.push(...pageResults);
+        nextUrl = data.next || null;
+      }
+      return items;
+    };
+
     try {
       if (isManualRefresh) {
         setIsRefreshing(true);
@@ -131,98 +159,18 @@ export default function Dashboard() {
         setIsLoading(true);
       }
 
-      const headers = {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      };
-
-      // Resilient parallel fetching using Promise.allSettled
-      const [
-        leadsSettled,
-        customersSettled,
-        followupsSettled,
-        quotationsSettled,
-        amcSettled,
-        productsSettled,
-        categoriesSettled,
-        rolesSettled,
-        staffSettled,
-        projectsSettled,
-      ] = await Promise.allSettled([
-        fetch(LEADS_ENDPOINT, { headers }),
-        fetch(CUSTOMERS_ENDPOINT, { headers }),
-        fetch(FOLLOWUPS_ENDPOINT, { headers }),
-        fetch(QUOTATIONS_ENDPOINT, { headers }),
-        fetch(AMC_ENDPOINT_1, { headers }).then(async (res) => {
-          if (!res.ok) return fetch(AMC_ENDPOINT_2, { headers });
-          return res;
-        }),
-        fetch(PRODUCTS_ENDPOINT, { headers }),
-        fetch(CATEGORIES_ENDPOINT, { headers }),
-        fetch(ROLES_ENDPOINT, { headers }),
-        fetch(STAFF_ENDPOINT, { headers }),
-        fetch(PROJECTS_ENDPOINT, { headers }),
+      await Promise.allSettled([
+        fetchAllPages(LEADS_ENDPOINT).then((list) => list && setRawLeads(list)),
+        fetchAllPages(CUSTOMERS_ENDPOINT).then((list) => list && setRawCustomers(list)),
+        fetchAllPages(FOLLOWUPS_ENDPOINT).then((list) => list && setRawFollowups(list)),
+        fetchAllPages(QUOTATIONS_ENDPOINT).then((list) => list && setRawQuotations(list)),
+        fetchAllPages(AMC_ENDPOINT_1, AMC_ENDPOINT_2).then((list) => list && setRawAmcContracts(list)),
+        fetchAllPages(PRODUCTS_ENDPOINT).then((list) => list && setRawProducts(list)),
+        fetchAllPages(CATEGORIES_ENDPOINT).then((list) => list && setRawCategories(list)),
+        fetchAllPages(ROLES_ENDPOINT).then((list) => list && setRawRoles(list)),
+        fetchAllPages(STAFF_ENDPOINT).then((list) => list && setRawStaff(list)),
+        fetchAllPages(PROJECTS_ENDPOINT).then((list) => list && setRawProjects(list)),
       ]);
-
-      // Leads, Customers, Followups
-      const leadsRes = leadsSettled.status === "fulfilled" ? leadsSettled.value : null;
-      const customersRes = customersSettled.status === "fulfilled" ? customersSettled.value : null;
-      const followupsRes = followupsSettled.status === "fulfilled" ? followupsSettled.value : null;
-
-      const leadsData = leadsRes && leadsRes.ok ? await leadsRes.json() : { results: [] };
-      const customersData = customersRes && customersRes.ok ? await customersRes.json() : { results: [] };
-      const followupsData = followupsRes && followupsRes.ok ? await followupsRes.json() : { results: [] };
-
-      setRawLeads(Array.isArray(leadsData) ? leadsData : leadsData.results || []);
-      setRawCustomers(Array.isArray(customersData) ? customersData : customersData.results || []);
-      setRawFollowups(Array.isArray(followupsData) ? followupsData : followupsData.results || []);
-
-      // Quotations
-      const quotationsRes = quotationsSettled.status === "fulfilled" ? quotationsSettled.value : null;
-      if (quotationsRes && quotationsRes.ok) {
-        const quotesData = await quotationsRes.json();
-        setRawQuotations(Array.isArray(quotesData) ? quotesData : quotesData.results || []);
-      }
-
-      // AMC Contracts
-      const amcRes = amcSettled.status === "fulfilled" ? amcSettled.value : null;
-      if (amcRes && amcRes.ok) {
-        const amcData = await amcRes.json();
-        setRawAmcContracts(Array.isArray(amcData) ? amcData : amcData.results || []);
-      }
-
-      // Products & Categories
-      const productsRes = productsSettled.status === "fulfilled" ? productsSettled.value : null;
-      if (productsRes && productsRes.ok) {
-        const pData = await productsRes.json();
-        setRawProducts(Array.isArray(pData) ? pData : pData.results || []);
-      }
-
-      const categoriesRes = categoriesSettled.status === "fulfilled" ? categoriesSettled.value : null;
-      if (categoriesRes && categoriesRes.ok) {
-        const cData = await categoriesRes.json();
-        setRawCategories(Array.isArray(cData) ? cData : cData.results || []);
-      }
-
-      // Roles & Staff
-      const rolesRes = rolesSettled.status === "fulfilled" ? rolesSettled.value : null;
-      if (rolesRes && rolesRes.ok) {
-        const rData = await rolesRes.json();
-        setRawRoles(Array.isArray(rData) ? rData : rData.results || []);
-      }
-
-      const staffRes = staffSettled.status === "fulfilled" ? staffSettled.value : null;
-      if (staffRes && staffRes.ok) {
-        const sData = await staffRes.json();
-        setRawStaff(Array.isArray(sData) ? sData : sData.results || []);
-      }
-
-      // Projects
-      const projectsRes = projectsSettled.status === "fulfilled" ? projectsSettled.value : null;
-      if (projectsRes && projectsRes.ok) {
-        const prjData = await projectsRes.json();
-        setRawProjects(Array.isArray(prjData) ? prjData : prjData.results || []);
-      }
     } catch (error) {
       console.error("Error fetching dashboard telemetry:", error);
     } finally {

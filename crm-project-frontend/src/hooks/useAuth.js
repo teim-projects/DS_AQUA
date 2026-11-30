@@ -73,7 +73,7 @@ export function useUserRole(baseApi) {
       headers: { Authorization: `Bearer ${token}` }
     })
       .then(res => {
-        if (res.status === 401) {
+        if (res.status === 401 || res.status === 502 || res.status === 503 || res.status === 504) {
           clearAuthSession();
           throw new Error("Unauthorized");
         }
@@ -91,7 +91,11 @@ export function useUserRole(baseApi) {
       .catch(err => {
         console.error("Failed to fetch user profile:", err);
         setUserInfo(null);
-        localStorage.removeItem("crm_user_info");
+        if (err?.name !== "AbortError") {
+          clearAuthSession();
+        } else {
+          localStorage.removeItem("crm_user_info");
+        }
       })
       .finally(() => {
         setIsLoading(false);

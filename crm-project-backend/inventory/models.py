@@ -149,11 +149,17 @@ class PurchaseOrder(models.Model):
 
     def recalculate_totals(self):
         items = self.items.all()
-        sub = sum((i.total_price or Decimal('0.00')) for i in items)
+        sub = Decimal('0.00')
+        tax = Decimal('0.00')
+        for i in items:
+            line_sub = i.total_price if i.total_price is not None else ((i.quantity or Decimal('0.00')) * (i.unit_price or Decimal('0.00')))
+            line_tax_pct = i.tax_percent if i.tax_percent is not None else Decimal('0.00')
+            line_tax = (line_sub * line_tax_pct / Decimal('100')).quantize(Decimal('0.01'))
+            sub += line_sub
+            tax += line_tax
         self.subtotal = sub
-        # Standard 18% tax calculation if not explicit
-        self.tax_amount = (sub * Decimal('0.18')).quantize(Decimal('0.01'))
-        self.total_amount = self.subtotal + self.tax_amount
+        self.tax_amount = tax
+        self.total_amount = sub + tax
         self.save(update_fields=['subtotal', 'tax_amount', 'total_amount'])
 
     def __str__(self):
@@ -202,6 +208,9 @@ class GRN(models.Model):
     challan_date = models.DateField(blank=True, null=True, verbose_name="Challan / Invoice Date")
     received_by = models.CharField(max_length=100, blank=True, null=True, verbose_name="Received By Person")
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='ACCEPTED', verbose_name="Status")
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="Subtotal")
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="GST / Tax Amount")
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="Total Amount")
     notes = models.TextField(blank=True, null=True, verbose_name="Remarks / Inspection Notes")
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_grns')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -233,6 +242,7 @@ class GRNItem(models.Model):
     accepted_quantity = models.DecimalField(max_digits=10, decimal_places=2, verbose_name="Accepted Qty")
     rejected_quantity = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="Rejected Qty")
     unit_price = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="Unit Price")
+    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name="Tax %")
     remarks = models.CharField(max_length=255, blank=True, null=True, verbose_name="Remarks / Reason for Rejection")
 
     def __str__(self):
