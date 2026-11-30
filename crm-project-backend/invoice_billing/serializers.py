@@ -256,6 +256,8 @@ class BillOfSupplySerializer(ActiveTermsRepresentationMixin, serializers.ModelSe
     items = BillOfSupplyItemSerializer(many=True, required=False)
     created_by_name = serializers.SerializerMethodField(read_only=True)
     linked_invoice_number = serializers.SerializerMethodField(read_only=True)
+    project_code = serializers.SerializerMethodField(read_only=True)
+    service_number = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = BillOfSupply
@@ -264,10 +266,15 @@ class BillOfSupplySerializer(ActiveTermsRepresentationMixin, serializers.ModelSe
             'bill_number',
             'bill_date',
             'bill_time',
+            'bill_type',
             'status',
 
             # Relations
+            'project',
+            'project_code',
             'amc_contract',
+            'service',
+            'service_number',
             'linked_invoice',
             'linked_invoice_number',
             'customer',
@@ -350,6 +357,16 @@ class BillOfSupplySerializer(ActiveTermsRepresentationMixin, serializers.ModelSe
     def get_linked_invoice_number(self, obj):
         if obj.linked_invoice:
             return obj.linked_invoice.invoice_number
+        return None
+
+    def get_project_code(self, obj):
+        if obj.project:
+            return obj.project.project_code or f"PRJ-{obj.project.id}"
+        return None
+
+    def get_service_number(self, obj):
+        if obj.service:
+            return getattr(obj.service, 'service_number', None) or f"SRV-{obj.service.id}"
         return None
 
     def create(self, validated_data):
@@ -509,6 +526,16 @@ class DeliveryChallanSerializer(ActiveTermsRepresentationMixin, serializers.Mode
     def get_linked_invoice_number(self, obj):
         if obj.linked_invoice:
             return obj.linked_invoice.invoice_number
+        return None
+
+    def get_project_code(self, obj):
+        if obj.project:
+            return obj.project.project_code or f"PRJ-{obj.project.id}"
+        return None
+
+    def get_service_number(self, obj):
+        if obj.service:
+            return getattr(obj.service, 'service_number', None) or f"SRV-{obj.service.id}"
         return None
 
     def get_linked_bill_number(self, obj):

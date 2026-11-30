@@ -119,6 +119,21 @@ def _resolve_company_info(doc, default_name='D S WATER TECH PVT LTD'):
     return company_name, company_address, company_phone, company_email, company_state
 
 
+def _parse_company_address_parts(company_address):
+    """Split multiline company address into labeled parts (e.g. Manufacturing Plant, Corporate Office)."""
+    parts = []
+    for raw_line in (company_address or '').splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if ':' in line and line.index(':') <= 25:
+            lbl, txt = line.split(':', 1)
+            parts.append({'label': lbl.strip(), 'text': txt.strip()})
+        else:
+            parts.append({'label': '', 'text': line})
+    return parts
+
+
 def build_invoice_pdf_context(invoice):
     """Build context for rendering invoice.html template"""
     inv_type = str(getattr(invoice, 'invoice_type', '')).upper()
@@ -149,13 +164,18 @@ def build_invoice_pdf_context(invoice):
             # Bill of Supply and Delivery Challan are strictly non-GST
             gst_pct = Decimal('0')
             gst_amt = Decimal('0')
-            line_total = Decimal(str(getattr(it, 'total_amount', None) or taxable))
+            line_total = Decimal(str(getattr(it, 'total_amount', None) if getattr(it, 'total_amount', None) is not None else taxable))
         else:
-            gst_pct = Decimal(str(getattr(it, 'gst_rate', None) or getattr(it, 'gst_percent', None) or 18))
-            gst_amt = Decimal(str(getattr(it, 'gst_amount', 0) or 0))
-            if gst_amt == 0 and gst_pct > 0:
+            raw_gst_rate = getattr(it, 'gst_rate', None)
+            if raw_gst_rate is None:
+                raw_gst_rate = getattr(it, 'gst_percent', None)
+            gst_pct = Decimal(str(raw_gst_rate)) if raw_gst_rate is not None else Decimal('18')
+            raw_gst_amt = getattr(it, 'gst_amount', None)
+            gst_amt = Decimal(str(raw_gst_amt)) if raw_gst_amt is not None else Decimal('0')
+            if raw_gst_amt is None and gst_pct > 0:
                 gst_amt = (taxable * gst_pct) / Decimal('100')
-            line_total = Decimal(str(getattr(it, 'total_amount', None) or (taxable + gst_amt)))
+            raw_line_total = getattr(it, 'total_amount', None)
+            line_total = Decimal(str(raw_line_total)) if raw_line_total is not None else (taxable + gst_amt)
 
         total_quantity += qty
         total_discount += disc
@@ -176,8 +196,9 @@ def build_invoice_pdf_context(invoice):
             'total_amount': line_total,
         })
 
-    # AMC details (visits, renewal, period)
+    # AMC details (visits, renewal, period) - only when an AMC contract is attached
     amc = getattr(invoice, 'amc_contract', None)
+    bill_type = str(getattr(invoice, 'bill_type', 'AMC') or 'AMC').upper()
     if amc:
         no_of_visits = getattr(amc, 'no_of_visits', 4) or 4
         service_frequency = getattr(amc, 'service_frequency', 'Quarterly') or 'Quarterly'
@@ -189,17 +210,22 @@ def build_invoice_pdf_context(invoice):
         contract_period = f"{start_d} to {end_d}" if start_d and end_d else ''
         product_name = getattr(amc, 'product', '') or 'Water purifier'
     else:
-        no_of_visits = 4
-        service_frequency = 'Quarterly'
+        no_of_visits = 0
+        service_frequency = ''
         is_renewal = False
         amc_cycle_number = 1
         contract_period = ''
         product_name = ''
 
-    # Description (notes field or defaults)
+    # Description (notes field or contextual defaults)
     description = (getattr(invoice, 'notes', '') or '').strip()
     if not description and is_bill_of_supply:
-        description = 'one years warranty excluding electric parts'
+        if bill_type == 'PROJECT' or getattr(invoice, 'project', None):
+            description = 'Non-GST Bill of Supply for project installation and commissioning work.'
+        elif bill_type == 'SERVICE' or getattr(invoice, 'service', None):
+            description = 'Non-GST Bill of Supply for maintenance and service work.'
+        else:
+            description = 'one years warranty excluding electric parts'
     elif not description and is_delivery_challan:
         description = 'Material dispatched for project / service / maintenance delivery purpose.'
 
@@ -278,41 +304,20 @@ def build_invoice_pdf_context(invoice):
     else:
         payment_mode_display = payment_mode_raw
 
-    # Logo base64
-    logo_base64 = ""
-    candidate_logo_paths = [
-        os.path.join(settings.BASE_DIR, 'static', 'images', 'ds_aqua_logo.png'),
-        os.path.join(settings.BASE_DIR, 'static', 'images', 'ds_aqua_logo.jpg'),
-        os.path.join(settings.BASE_DIR, 'static', 'images', 'dummy-logo.png'),
-    ]
+    # Load logo and signature assets
+    logo_base64, signature_base64 = get_static_logo_and_signature()
 
-    for lpath in candidate_logo_paths:
-        if os.path.exists(lpath):
-            try:
-                with open(lpath, 'rb') as lf:
-                    ldata = lf.read()
-                    lfmt = 'png' if lpath.lower().endswith('.png') else 'jpeg'
-                    logo_base64 = f"data:image/{lfmt};base64," + base64.b64encode(ldata).decode('utf-8')
-                    break
-            except Exception as e:
-                logger.error(f"Error reading logo file {lpath}: {e}")
-
-    # Signature base64
-    signature_base64 = ""
-    candidate_sig_paths = [
-        r"S:\installers\Downloads\aksn sign.png",
-        os.path.join(settings.BASE_DIR, 'static', 'images', 'aksn-sign.png'),
-        r"S:\installers\Downloads\aksn-sign.png",
-    ]
-    for spath in candidate_sig_paths:
-        if os.path.exists(spath):
-            try:
-                with open(spath, 'rb') as sf:
-                    sdata = sf.read()
-                    signature_base64 = "data:image/png;base64," + base64.b64encode(sdata).decode('utf-8')
-                    break
-            except Exception as err:
-                logger.error(f"Error encoding signature from {spath}: {err}")
+    unique_rates = {float(it['gst_percent']) for it in items_list} if items_list else set()
+    if len(unique_rates) == 1:
+        sole_rate = next(iter(unique_rates))
+        igst_rate_label = f"{sole_rate:g}%"
+        half_rate = sole_rate / 2.0
+        cgst_rate_label = f"{half_rate:g}%"
+        sgst_rate_label = f"{half_rate:g}%"
+    else:
+        igst_rate_label = ""
+        cgst_rate_label = ""
+        sgst_rate_label = ""
 
     return {
         'invoice': invoice,
@@ -320,6 +325,9 @@ def build_invoice_pdf_context(invoice):
         'total_quantity': total_quantity,
         'total_discount': total_discount,
         'total_gst': total_gst,
+        'cgst_rate_label': cgst_rate_label,
+        'sgst_rate_label': sgst_rate_label,
+        'igst_rate_label': igst_rate_label,
         'total_line_amount': total_line_amount,
         'amount_in_words': amount_in_words,
         'payment_mode_display': payment_mode_display,
@@ -348,6 +356,7 @@ def build_invoice_pdf_context(invoice):
         'description': description,
         'company_name': company_name,
         'company_address': company_address,
+        'company_address_parts': _parse_company_address_parts(company_address),
         'company_phone': company_phone,
         'company_email': company_email,
         'company_state': company_state,
@@ -403,9 +412,9 @@ def get_static_logo_and_signature():
 
     signature_base64 = ""
     candidate_sig_paths = [
-        r"S:\installers\Downloads\aksn sign.png",
+        os.path.join(settings.BASE_DIR, 'static', 'images', 'ds_aqua_sign.png'),
+        r"S:\installers\Downloads\Code_Generated_Image.png",
         os.path.join(settings.BASE_DIR, 'static', 'images', 'aksn-sign.png'),
-        r"S:\installers\Downloads\aksn-sign.png",
     ]
     for spath in candidate_sig_paths:
         if os.path.exists(spath):
@@ -473,6 +482,7 @@ def build_advance_receipt_context(receipt):
         'payment_mode_display': payment_mode_display,
         'company_name': company_name,
         'company_address': company_address,
+        'company_address_parts': _parse_company_address_parts(company_address),
         'company_phone': company_phone,
         'company_email': company_email,
         'company_state': company_state,

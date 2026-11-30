@@ -34,22 +34,69 @@
             background: #ffffff;
         }
 
-        /* TOP BAR: BANNER + ORIGINAL & LOGO */
-        .header-top-table {
+        /* TOP HEADER BLOCK: FRAMED 3-ZONE CORPORATE HEADER GRID */
+        .header-frame-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 6px;
+            border: 1.5px solid #3e77a2;
+            margin-bottom: 12px;
         }
 
-        .header-left-col {
-            width: 48%;
-            vertical-align: bottom;
-            padding: 0;
+        .header-logo-cell {
+            width: 22%;
+            background-color: #f8fafc;
+            border-right: 1px solid #cbd5e1;
+            text-align: center;
+            vertical-align: middle;
+            padding: 8px;
         }
 
-        .header-right-col {
-            width: 52%;
-            text-align: right;
+        .company-logo {
+            max-height: 82px;
+            max-width: 145px;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            display: inline-block;
+        }
+
+        .company-logo-fallback {
+            font-size: 20px;
+            font-weight: 800;
+            color: #3e77a2;
+            letter-spacing: 0.6px;
+        }
+
+        .header-mid-cell {
+            width: 53%;
+            padding: 8px 11px;
+            vertical-align: middle;
+            border-right: 1px solid #cbd5e1;
+        }
+
+        .company-title-row {
+            color: #2b638d;
+            font-size: 15.5px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            margin: 0 0 4px 0;
+            line-height: 1.2;
+        }
+
+        .header-info-line {
+            font-size: 9.2px;
+            color: #1e293b;
+            line-height: 1.42;
+            margin-bottom: 2px;
+        }
+
+        .header-info-line strong {
+            color: #0f172a;
+        }
+
+        .header-right-cell {
+            width: 25%;
             vertical-align: top;
             padding: 0;
         }
@@ -57,80 +104,39 @@
         .tax-invoice-banner {
             background-color: #3e77a2;
             color: #ffffff;
-            font-size: 16px;
+            font-size: 14px;
             font-weight: 800;
             text-align: center;
-            padding: 7px 0;
-            width: 100%;
-            max-width: 350px;
+            padding: 10px 6px;
             letter-spacing: 1.2px;
             text-transform: uppercase;
-            border-radius: 0;
         }
 
-        .recipient-tag {
+        .header-stat-box {
+            padding: 8px 10px;
+            font-size: 9.2px;
+            line-height: 1.45;
+            color: #0f172a;
+        }
+
+        .header-stat-lbl {
             font-size: 8px;
-            font-weight: 600;
-            color: #718096;
+            color: #64748b;
+            font-weight: 700;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-bottom: 3px;
-            line-height: 1.1;
-        }
-
-        .company-logo {
-            max-height: 44px;
-            max-width: 140px;
-            width: auto;
-            object-fit: contain;
-            display: inline-block;
-        }
-
-        .company-logo-fallback {
-            font-size: 16px;
-            font-weight: 800;
-            color: #3e77a2;
-            letter-spacing: 0.5px;
-        }
-
-        /* COMPANY TITLE & 3-COLUMN DETAILS */
-        .company-title-row {
-            color: #3e77a2;
-            font-size: 15px;
-            font-weight: 800;
-            text-transform: uppercase;
-            letter-spacing: 0.4px;
-            margin-top: 6px;
-            margin-bottom: 4px;
-        }
-
-        .company-info-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 9px;
-            margin-bottom: 14px;
-            padding-bottom: 7px;
-            border-bottom: 1.5px solid #3e77a2;
-        }
-
-        .company-info-table td {
-            vertical-align: top;
-            padding: 2px 4px 3px 0;
+            display: block;
         }
 
         .meta-label {
             font-size: 8.5px;
             color: #64748b;
             font-weight: 600;
-            line-height: 1.2;
-            margin-bottom: 1px;
         }
 
         .meta-val {
-            font-size: 9.5px;
+            font-size: 9px;
             color: #0f172a;
             font-weight: 700;
-            line-height: 1.35;
         }
 
         /* 3-COLUMN METADATA GRID (INVOICE DETAILS, BILL TO, SHIP TO) */
@@ -338,6 +344,7 @@
         .sign-img-container {
             height: 34px;
             margin: 2px 0;
+            padding-left: 24px;
         }
 
         .sign-img {
@@ -504,50 +511,37 @@
 <body>
 
     <div class="invoice-wrapper">
-        <!-- TOP HEADER: BANNER + RECIPIENT & LOGO -->
-        <table class="header-top-table">
+        <!-- TOP HEADER BLOCK: FRAMED 3-ZONE CORPORATE HEADER GRID -->
+        <table class="header-frame-table">
             <tr>
-                <td class="header-left-col">
-                    <div class="tax-invoice-banner">{% if is_delivery_challan %}DELIVERY CHALLAN{% elif is_bill_of_supply %}BILL OF SUPPLY{% elif is_proforma %}PROFORMA INVOICE{% else %}TAX INVOICE{% endif %}</div>
-                </td>
-                <td class="header-right-col" style="vertical-align: middle;">
+                <td class="header-logo-cell">
                     {% if logo_base64 %}
                     <img src="{{ logo_base64 }}" alt="DS AQUA Logo" class="company-logo" />
                     {% else %}
                     <div class="company-logo-fallback">DS AQUA</div>
                     {% endif %}
                 </td>
-            </tr>
-        </table>
-
-        <!-- COMPANY TITLE -->
-        <div class="company-title-row">
-            {{ company_name }}
-        </div>
-
-        <!-- 3-COLUMN COMPANY DETAILS (ADDRESS, PHONE/EMAIL, STATE/GSTIN) -->
-        <table class="company-info-table">
-            <tr>
-                <td style="width: 48%;">
-                    <div class="meta-label">Address:</div>
-                    <div class="meta-val" style="white-space: pre-line;">{{ company_address }}</div>
+                <td class="header-mid-cell">
+                    <div class="company-title-row">{{ company_name }}</div>
+                    {% for part in company_address_parts %}
+                    <div class="header-info-line">{% if part.label %}<strong>{{ part.label }}:</strong> {% endif %}{{ part.text }}</div>
+                    {% empty %}
+                    <div class="header-info-line" style="white-space: pre-line;">{{ company_address }}</div>
+                    {% endfor %}
+                    <div class="header-info-line" style="margin-top: 4px;">
+                        <strong>Mob:</strong> {{ company_phone }} &nbsp;|&nbsp; <strong>Email:</strong> {{ company_email }}
+                    </div>
                 </td>
-                <td style="width: 28%;">
-                    <div><span class="meta-label">Mobile No:</span></div>
-                    <div class="meta-val">{{ company_phone }}</div>
-                    <div style="margin-top: 3px;"><span class="meta-label">Email:</span></div>
-                    <div class="meta-val">{{ company_email }}</div>
-                </td>
-                <td style="width: 24%;">
-                    {% if is_bill_of_supply or is_delivery_challan %}
-                    <div><span class="meta-label">State:</span></div>
-                    <div class="meta-val">{{ company_state }}</div>
-                    {% else %}
-                    <div><span class="meta-label">GSTIN:</span></div>
-                    <div class="meta-val" style="font-weight: 800;">{{ invoice.company_gstin|default:"27AALCD8065C1ZJ" }}</div>
-                    <div style="margin-top: 3px;"><span class="meta-label">State:</span></div>
-                    <div class="meta-val">{{ company_state }}</div>
-                    {% endif %}
+                <td class="header-right-cell">
+                    <div class="tax-invoice-banner">{% if is_delivery_challan %}DELIVERY CHALLAN{% elif is_bill_of_supply %}BILL OF SUPPLY{% elif is_proforma %}PROFORMA INVOICE{% else %}TAX INVOICE{% endif %}</div>
+                    <div class="header-stat-box">
+                        {% if not is_bill_of_supply and not is_delivery_challan %}
+                        <span class="header-stat-lbl">GSTIN</span>
+                        <strong style="font-size: 9.5px;">{{ invoice.company_gstin|default:"27AALCD8065C1ZJ" }}</strong>
+                        {% endif %}
+                        <span class="header-stat-lbl" style="{% if not is_bill_of_supply and not is_delivery_challan %}margin-top: 5px;{% endif %}">State</span>
+                        <strong>{{ company_state }}</strong>
+                    </div>
                 </td>
             </tr>
         </table>
@@ -559,7 +553,8 @@
                 <td class="col-meta">
                     <table class="meta-inner-table">
                         <tr>
-                            <td class="lbl">{% if is_delivery_challan %}Challan No.:{% elif is_proforma %}Proforma No.:{% elif is_bill_of_supply %}Bill No.:{% else %}Invoice No.:{% endif %}</td>
+                            <td class="lbl">{% if is_delivery_challan %}Challan No.:{% elif is_proforma %}Proforma
+                                No.:{% elif is_bill_of_supply %}Bill No.:{% else %}Invoice No.:{% endif %}</td>
                             <td class="val">{{ invoice.invoice_number }}</td>
                         </tr>
                         <tr>
@@ -694,7 +689,8 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="{% if is_bill_of_supply or is_delivery_challan %}7{% else %}8{% endif %}" class="text-center" style="padding: 15px; color: #94a3b8;">No items listed</td>
+                    <td colspan="{% if is_bill_of_supply or is_delivery_challan %}7{% else %}8{% endif %}"
+                        class="text-center" style="padding: 15px; color: #94a3b8;">No items listed</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -783,11 +779,11 @@
                             {% for term in terms_list %}
                             <div style="margin-bottom: 3px;">
                                 {% if term.bullets %}
-                                    {% for b in term.bullets %}
-                                    <div style="margin-bottom: 1.5px;">&bull; {{ b }}</div>
-                                    {% endfor %}
+                                {% for b in term.bullets %}
+                                <div style="margin-bottom: 1.5px;">&bull; {{ b }}</div>
+                                {% endfor %}
                                 {% elif term.description %}
-                                    <div style="margin-bottom: 1.5px;">&bull; {{ term.description }}</div>
+                                <div style="margin-bottom: 1.5px;">&bull; {{ term.description }}</div>
                                 {% endif %}
                             </div>
                             {% endfor %}
@@ -827,42 +823,40 @@
                             <td class="val-col">₹ {{ invoice.discount_total|default:total_discount|floatformat:2 }}</td>
                         </tr>
                         {% if not is_bill_of_supply and not is_delivery_challan %}
-                            {% if invoice.sgst_amount > 0 or invoice.cgst_amount > 0 %}
-                            <tr>
-                                <td>SGST@9.0%</td>
-                                <td class="val-col">₹ {{ invoice.sgst_amount|floatformat:2 }}</td>
-                            </tr>
-                            <tr>
-                                <td>CGST@9.0%</td>
-                                <td class="val-col">₹ {{ invoice.cgst_amount|floatformat:2 }}</td>
-                            </tr>
-                            {% elif invoice.igst_amount > 0 %}
-                            <tr>
-                                <td>IGST@18.0%</td>
-                                <td class="val-col">₹ {{ invoice.igst_amount|floatformat:2 }}</td>
-                            </tr>
-                            {% else %}
-                            <tr>
-                                <td>SGST@9.0%</td>
-                                <td class="val-col">₹ {{ total_gst_half|floatformat:2 }}</td>
-                            </tr>
-                            <tr>
-                                <td>CGST@9.0%</td>
-                                <td class="val-col">₹ {{ total_gst_half|floatformat:2 }}</td>
-                            </tr>
-                            {% endif %}
-                            <tr>
-                                <td>Round off</td>
-                                <td class="val-col font-mono">
-                                    {% if round_off_val < 0 %}
-                                    - ₹ {{ round_off_abs|floatformat:2 }}
-                                    {% elif round_off_val > 0 %}
+                        {% if invoice.sgst_amount > 0 or invoice.cgst_amount > 0 %}
+                        <tr>
+                            <td>SGST{% if sgst_rate_label %}@{{ sgst_rate_label }}{% endif %}</td>
+                            <td class="val-col">₹ {{ invoice.sgst_amount|floatformat:2 }}</td>
+                        </tr>
+                        <tr>
+                            <td>CGST{% if cgst_rate_label %}@{{ cgst_rate_label }}{% endif %}</td>
+                            <td class="val-col">₹ {{ invoice.cgst_amount|floatformat:2 }}</td>
+                        </tr>
+                        {% elif invoice.igst_amount > 0 %}
+                        <tr>
+                            <td>IGST{% if igst_rate_label %}@{{ igst_rate_label }}{% endif %}</td>
+                            <td class="val-col">₹ {{ invoice.igst_amount|floatformat:2 }}</td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td>SGST{% if sgst_rate_label %}@{{ sgst_rate_label }}{% endif %}</td>
+                            <td class="val-col">₹ {{ total_gst_half|floatformat:2 }}</td>
+                        </tr>
+                        <tr>
+                            <td>CGST{% if cgst_rate_label %}@{{ cgst_rate_label }}{% endif %}</td>
+                            <td class="val-col">₹ {{ total_gst_half|floatformat:2 }}</td>
+                        </tr>
+                        {% endif %}
+                        <tr>
+                            <td>Round off</td>
+                            <td class="val-col font-mono">
+                                {% if round_off_val < 0 %} - ₹ {{ round_off_abs|floatformat:2 }} {% elif round_off_val > 0 %}
                                     + ₹ {{ round_off_abs|floatformat:2 }}
                                     {% else %}
                                     ₹ 0.00
                                     {% endif %}
-                                </td>
-                            </tr>
+                            </td>
+                        </tr>
                         {% endif %}
                         <tr class="grand-total-row">
                             <td>Total</td>
@@ -930,7 +924,8 @@
                     <td style="width: 44%;">
                         <div class="box-title">Invoice To:</div>
                         <div class="party-name">{{ invoice.bill_to_name|default:"-" }}</div>
-                        <div class="party-addr" style="margin-bottom: 0;">{{ invoice.bill_to_address|default:"-" }}</div>
+                        <div class="party-addr" style="margin-bottom: 0;">{{ invoice.bill_to_address|default:"-" }}
+                        </div>
                     </td>
 
                     <!-- Invoice Details -->
@@ -938,12 +933,14 @@
                         <div class="box-title">Invoice Details:</div>
                         <table class="ack-details-table">
                             <tr>
-                                <td class="lbl">{% if is_delivery_challan %}Challan No. :{% elif is_proforma %}Proforma No. :{% else %}Invoice No. :{% endif %}</td>
+                                <td class="lbl">{% if is_delivery_challan %}Challan No. :{% elif is_proforma %}Proforma
+                                    No. :{% else %}Invoice No. :{% endif %}</td>
                                 <td class="val">{{ invoice.invoice_number }}</td>
                             </tr>
                             <tr>
                                 <td class="lbl">Invoice Date :</td>
-                                <td class="val">{{ invoice.invoice_date|date:"d-m-Y"|default:invoice.invoice_date }}</td>
+                                <td class="val">{{ invoice.invoice_date|date:"d-m-Y"|default:invoice.invoice_date }}
+                                </td>
                             </tr>
                             <tr>
                                 <td class="lbl">Invoice Amount :</td>

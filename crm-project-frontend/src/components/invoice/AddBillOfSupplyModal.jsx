@@ -10,6 +10,7 @@ import {
   MdLink,
   MdRefresh,
 } from "react-icons/md";
+import { Briefcase, ShieldAlert, Wrench, UserCheck } from "lucide-react";
 import { getBaseApiUrl } from "../../utils/apiConfig";
 import QuotationTermsSelector from "../terms_conditions/QuotationTermsSelector";
 
@@ -68,15 +69,23 @@ export default function AddBillOfSupplyModal({
   const [submitting, setSubmitting] = useState(false);
   const [fetchingNumber, setFetchingNumber] = useState(false);
 
+  // Source Type Tabs: AMC, PROJECT, SERVICE, DIRECT
+  const [billType, setBillType] = useState("AMC");
+
   // Master Data Lists
   const [amcList, setAmcList] = useState([]);
+  const [projectsList, setProjectsList] = useState([]);
+  const [servicesList, setServicesList] = useState([]);
   const [invoicesList, setInvoicesList] = useState([]);
   const [billingDetailsList, setBillingDetailsList] = useState([]);
 
   // Linked Invoice Selection (Dropdown)
   const [linkedInvoiceId, setLinkedInvoiceId] = useState("");
 
-  // Selected AMC Contract
+  // Selected Sources
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [selectedServiceId, setSelectedServiceId] = useState("");
+  const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [selectedAmcId, setSelectedAmcId] = useState("");
   const [selectedAmc, setSelectedAmc] = useState(null);
   const [availableCycles, setAvailableCycles] = useState([]);
@@ -268,7 +277,7 @@ export default function AddBillOfSupplyModal({
       })
       .catch((e) => console.warn("Failed to fetch billing details:", e));
 
-    // Fetch AMC Contracts
+    // Fetch AMC Contracts, Projects, and Services
     const fetchAmcContracts = async () => {
       try {
         let res = null;
@@ -288,6 +297,44 @@ export default function AddBillOfSupplyModal({
     };
     fetchAmcContracts();
 
+    // Fetch Projects
+    axios
+      .get(`${baseApi}/lead/projects/?limit=500`, { headers })
+      .catch(() => axios.get(`${baseApi}/projects/?limit=500`, { headers }))
+      .then((res) => {
+        if (!isMounted) return;
+        setProjectsList(Array.isArray(res.data) ? res.data : res.data?.results || []);
+      })
+      .catch((e) => console.warn("Failed to fetch projects:", e));
+
+    // Fetch Services (single services & scheduled/breakdown visits)
+    Promise.allSettled([
+      axios.get(`${baseApi}/amc/services/?limit=500`, { headers }),
+      axios.get(`${baseApi}/amc/visits/?limit=500`, { headers }),
+    ]).then(([srvRes, visRes]) => {
+      if (!isMounted) return;
+      const singleList =
+        srvRes.status === "fulfilled"
+          ? Array.isArray(srvRes.value.data) ? srvRes.value.data : srvRes.value.data?.results || []
+          : [];
+      const visitList =
+        visRes.status === "fulfilled"
+          ? Array.isArray(visRes.value.data) ? visRes.value.data : visRes.value.data?.results || []
+          : [];
+      setServicesList([
+        ...singleList.map((s) => ({
+          ...s,
+          is_visit: false,
+          display_label: `${s.service_number || `SRV-${s.id}`} • ${s.customer_details?.name || s.customer_name || "Customer"} — ${s.equipment || s.description || "Single Service"}`,
+        })),
+        ...visitList.map((v) => ({
+          ...v,
+          is_visit: true,
+          display_label: `${v.visit_number || `VIS-${v.id}`} • ${v.customer_details?.name || "Customer"} — ${v.equipment || "Equipment"} (${v.status_display || "Visit"})`,
+        })),
+      ]);
+    });
+
     if (isEdit && initialData) {
       populateFromData(initialData);
     }
@@ -303,6 +350,13 @@ export default function AddBillOfSupplyModal({
     setBillDate(data.invoice_date || new Date().toISOString().split("T")[0]);
     setBillTime(data.invoice_time || "11:00 AM");
     setStatus(data.status || "PAID");
+    const resolvedType =
+      data.bill_type ||
+      (data.project ? "PROJECT" : data.service ? "SERVICE" : data.amc_contract ? "AMC" : "AMC");
+    setBillType(resolvedType);
+    if (data.project) setSelectedProjectId(String(data.project));
+    if (data.service) setSelectedServiceId(String(data.service));
+    if (data.customer) setSelectedCustomerId(String(data.customer));
     setCompanyName(data.company_name || "D S AQUA");
     setCompanyAddress(
       data.company_address ||
@@ -529,6 +583,9 @@ export default function AddBillOfSupplyModal({
     setNoOfVisits(visits);
     if (val > 0) {
       setPricePerUnit(val);
+      if (status === "PAID") {
+        setReceivedAmount(Math.max(0, val - (parseFloat(discountAmount) || 0)));
+      }
     }
 
     const prodName = amcProduct || "Water Purifier";
@@ -542,6 +599,121 @@ export default function AddBillOfSupplyModal({
       const cId = selectedAmc.contract_id || `AMC-${selectedAmc.id}`;
       setPoNumber(isRen ? `${cId} (Cycle #${cNum})` : cId);
     }
+  };
+
+  // Handler: When a Project is selected from dropdown
+  const handleProjectSelect = (projId) => {
+    setSelectedProjectId(projId);
+    if (!projId) return;
+
+    const proj = projectsList.find((p) => String(p.id) === String(projId));
+    if (!proj) return;
+
+    const cust = proj.customer_details || {};
+    const cName = cust.name || cust.company_name || proj.customer_name || "";
+    const cPerson = cust.contact_person || "";
+    const cPhone = cust.contact_number || cust.phone || cust.mobile_number || "";
+    const cEmail = cust.email || "";
+    const cState = cust.state || "Maharashtra";
+    const cCity = cust.city || "Pune";
+    const cAddress = cust.billing_address || cust.address || "";
+    const cGst = cust.gst_number || cust.gstin || "";
+    const cPan = cust.pan_number || "";
+
+    setBillToCompanyName(cName ? `M/S. ${cName.toUpperCase()}` : "");
+    setBillToContactPerson(cPerson);
+    setBillToContact(cPhone);
+    setBillToEmail(cEmail);
+    setBillToState(cState);
+    setBillToCity(cCity);
+    setBillToAddress(cAddress);
+    setBillToGstin(cGst);
+    setBillToPan(cPan);
+
+    if (cust.id) setSelectedCustomerId(String(cust.id));
+
+    const pCode = proj.project_code || `PRJ-${proj.id}`;
+    if (!linkedInvoiceId) {
+      setPoNumber(pCode);
+    }
+
+    let prodName = "Industrial RO Water Treatment Plant";
+    const rawProd = proj.product || cust.product_purchased;
+    if (typeof rawProd === "string" && rawProd.trim()) {
+      prodName = rawProd.replace(/[\[\]'"]/g, "").split(",")[0].trim() || prodName;
+    } else if (Array.isArray(rawProd) && rawProd.length > 0) {
+      const first = rawProd[0];
+      prodName = typeof first === "string" ? first : first?.product_name || first?.name || prodName;
+    }
+
+    const projVal = parseFloat(proj.project_value) || 0;
+    if (projVal > 0) {
+      setPricePerUnit(projVal);
+      if (status === "PAID") {
+        setReceivedAmount(Math.max(0, projVal - (parseFloat(discountAmount) || 0)));
+      }
+    }
+    setItemName(prodName);
+    setDescription(`Project Code: ${pCode} | Supply & Installation of ${prodName}.`);
+  };
+
+  // Handler: When a Normal Service / Visit is selected from dropdown
+  const handleServiceSelect = (srvId) => {
+    setSelectedServiceId(srvId);
+    if (!srvId) return;
+
+    const srv = servicesList.find((s) => String(s.id) === String(srvId));
+    if (!srv) return;
+
+    const cust = srv.customer_details || {};
+    const cName = cust.name || cust.company_name || srv.customer_name || "";
+    const cPerson = cust.contact_person || srv.contact_person || "";
+    const cPhone = cust.contact_number || cust.phone || srv.contact_phone || "";
+    const cEmail = cust.email || "";
+    const cState = cust.state || "Maharashtra";
+    const cCity = cust.city || "Pune";
+    const cAddress = cust.billing_address || cust.address || srv.visit_address || "";
+    const cGst = cust.gst_number || cust.gstin || "";
+    const cPan = cust.pan_number || "";
+
+    setBillToCompanyName(cName ? `M/S. ${cName.toUpperCase()}` : "");
+    setBillToContactPerson(cPerson);
+    setBillToContact(cPhone);
+    setBillToEmail(cEmail);
+    setBillToState(cState);
+    setBillToCity(cCity);
+    setBillToAddress(cAddress);
+    setBillToGstin(cGst);
+    setBillToPan(cPan);
+
+    if (cust.id) setSelectedCustomerId(String(cust.id));
+
+    const srvNum = srv.service_number || srv.visit_number || `SRV-${srv.id}`;
+    if (!linkedInvoiceId) {
+      setPoNumber(srvNum);
+    }
+
+    const siteAddr = srv.visit_address || cAddress;
+    if (siteAddr && siteAddr !== cAddress) {
+      setShipToSameAsBillTo(false);
+      setShipToCompanyName(cName ? `M/S. ${cName.toUpperCase()}` : "");
+      setShipToAddress(siteAddr);
+      setShipToState(cState);
+      setShipToCity(cCity);
+      setShipToContact(cPhone);
+    }
+
+    const equip = srv.equipment || srv.product || srv.description || "Water Purification System";
+    const cost = parseFloat(srv.service_cost || srv.charge || 0);
+    if (cost > 0) {
+      setPricePerUnit(cost);
+      if (status === "PAID") {
+        setReceivedAmount(Math.max(0, cost - (parseFloat(discountAmount) || 0)));
+      }
+    }
+    const srvTypeDisplay = srv.visit_type_display || srv.service_type || "Maintenance Service";
+    setItemName(`${equip} - Service & Maintenance`);
+    setDescription(`Service Ref: ${srvNum} | Equipment: ${equip} | Type: ${srvTypeDisplay}`);
   };
 
   // Handler: Bank Selection
@@ -593,8 +765,8 @@ export default function AddBillOfSupplyModal({
     setSubmitting(true);
 
     // Resolve Customer ID as a clean integer (never a dict)
-    let customerId = null;
-    if (selectedAmc) {
+    let customerId = selectedCustomerId ? parseInt(selectedCustomerId) : null;
+    if (!customerId && billType === "AMC" && selectedAmc) {
       if (selectedAmc.customer && typeof selectedAmc.customer === "object" && selectedAmc.customer.id) {
         customerId = parseInt(selectedAmc.customer.id);
       } else if (selectedAmc.customer && !isNaN(parseInt(selectedAmc.customer))) {
@@ -603,6 +775,13 @@ export default function AddBillOfSupplyModal({
         customerId = parseInt(selectedAmc.customer_details.id);
       }
     }
+
+    const selectedServiceObj =
+      billType === "SERVICE" && selectedServiceId
+        ? servicesList.find((s) => String(s.id) === String(selectedServiceId))
+        : null;
+    const linkedServiceId =
+      selectedServiceObj && !selectedServiceObj.is_visit ? parseInt(selectedServiceId) : null;
 
     // Construct full addresses
     const fullBillToAddress = [billToAddress, billToCity, billToState]
@@ -640,6 +819,7 @@ export default function AddBillOfSupplyModal({
       bill_number: billNumber.trim(),
       bill_date: billDate,
       bill_time: billTime || "11:00 AM",
+      bill_type: billType,
       linked_invoice: linkedInvoiceId ? parseInt(linkedInvoiceId) : null,
 
       // Compatibility fields
@@ -649,7 +829,9 @@ export default function AddBillOfSupplyModal({
       invoice_type: "BILL_OF_SUPPLY",
 
       status: status,
-      amc_contract: selectedAmcId ? parseInt(selectedAmcId) : null,
+      project: billType === "PROJECT" && selectedProjectId ? parseInt(selectedProjectId) : null,
+      amc_contract: billType === "AMC" && selectedAmcId ? parseInt(selectedAmcId) : null,
+      service: linkedServiceId,
       customer: customerId,
       billing_detail: selectedBillingDetailId ? parseInt(selectedBillingDetailId) : null,
 
@@ -720,11 +902,11 @@ export default function AddBillOfSupplyModal({
       amount_in_words: numberToIndianWords(grandTotalAmount),
 
       // AMC Specifics
-      amc_is_renewal: isRenewal,
-      amc_cycle_number: cycleNumber,
-      amc_no_of_visits: noOfVisits,
-      amc_contract_number: amcContractNumber,
-      amc_contract_product: amcProduct,
+      amc_is_renewal: billType === "AMC" ? isRenewal : false,
+      amc_cycle_number: billType === "AMC" ? cycleNumber : 1,
+      amc_no_of_visits: billType === "AMC" ? noOfVisits : 0,
+      amc_contract_number: billType === "AMC" ? amcContractNumber : "",
+      amc_contract_product: billType === "AMC" ? amcProduct : "",
 
       terms_conditions:
         selectedTerms.length > 0
@@ -785,8 +967,8 @@ export default function AddBillOfSupplyModal({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 animate-fade-in font-sans">
-      <div className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-3xl w-full mx-auto my-6 relative max-h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 lg:pl-64 p-3 sm:p-4 animate-fade-in font-sans">
+      <div className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-4xl w-full mx-auto my-6 relative max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header Bar matching AddLeadForm & AddInvoiceModal */}
         <div className="bg-white px-6 pt-5 pb-3 flex justify-between items-start border-b border-slate-100 shrink-0">
           <div>
@@ -794,7 +976,7 @@ export default function AddBillOfSupplyModal({
               {isEdit ? `Edit Bill of Supply #${billNumber}` : "Add Bill of Supply"}
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Generate official non-GST Bill of Supply for AMC contracts, renewals &amp; services
+              Generate official non-GST Bill of Supply for AMC contracts, projects &amp; normal services
             </p>
           </div>
           <button
@@ -810,25 +992,73 @@ export default function AddBillOfSupplyModal({
         {/* Form Body */}
         <div className="p-6 overflow-y-auto flex-1 scrollbar-thin space-y-5 text-slate-800">
           <form className="space-y-5" onSubmit={handleSubmit}>
-            {/* 1. LINKED INVOICE & AMC CONTRACT SELECTION */}
+            {/* 1. SOURCE TYPE & LINKED RECORD SELECTION */}
             <div className="bg-slate-50/80 p-4 rounded-xl border border-slate-200/70 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
-                <MdLink className="text-sky-600 text-base" />
-                <span>Invoice Linking &amp; AMC Contract</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  <MdLink className="text-sky-600 text-base" />
+                  <span>Bill of Supply Source &amp; Invoice Linking</span>
+                </div>
+
+                {/* Source Type Selector Tabs */}
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "AMC", label: "AMC Contract", icon: ShieldAlert },
+                    { id: "PROJECT", label: "Project", icon: Briefcase },
+                    { id: "SERVICE", label: "Normal Service", icon: Wrench },
+                    { id: "DIRECT", label: "Direct Bill", icon: UserCheck },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = billType === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setBillType(tab.id);
+                          if (tab.id !== "PROJECT") setSelectedProjectId("");
+                          if (tab.id !== "SERVICE") setSelectedServiceId("");
+                          if (tab.id !== "AMC") {
+                            setSelectedAmcId("");
+                            setSelectedAmc(null);
+                            setSelectedCycleId("");
+                            setSelectedCycle(null);
+                            setAvailableCycles([]);
+                            setIsRenewal(false);
+                            setCycleNumber(1);
+                            setNoOfVisits(0);
+                            setAmcContractNumber("");
+                            setAmcProduct("");
+                          } else if (!selectedAmcId) {
+                            setNoOfVisits(4);
+                          }
+                        }}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                          active
+                            ? "bg-sky-600 text-white border-sky-600 shadow-xs"
+                            : "bg-white text-slate-600 border-slate-200 hover:border-sky-300 hover:text-sky-700"
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* INVOICE LINKING DROPDOWN */}
                 <div className="space-y-1">
                   <label className="block text-xs font-semibold text-slate-600">
-                    Link to Created Invoice (Dropdown)
+                    Link to Created Invoice (Optional)
                   </label>
                   <select
                     value={linkedInvoiceId}
                     onChange={(e) => handleLinkedInvoiceSelect(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
                   >
-                    <option value="">-- No Linked Invoice (Direct Bill) --</option>
+                    <option value="">-- No Linked Invoice (Standalone Bill) --</option>
                     {invoicesList.map((inv) => (
                       <option key={inv.id} value={inv.id}>
                         #{inv.invoice_number} • {inv.bill_to_name} (₹
@@ -842,38 +1072,106 @@ export default function AddBillOfSupplyModal({
                   </span>
                 </div>
 
-                {/* AMC CONTRACT SELECTOR */}
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-600">
-                    Select AMC Contract
-                  </label>
-                  <select
-                    value={selectedAmcId}
-                    onChange={(e) => handleAmcSelect(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                  >
-                    <option value="">-- Select AMC Contract ({amcList.length} available) --</option>
-                    {amcList.map((amc) => {
-                      const cName = amc.customer_name || amc.customer?.name || "Customer";
-                      const prod = amc.product || "Water Purifier";
-                      const vCount = amc.no_of_visits || 4;
-                      const cycCount = Array.isArray(amc.cycles) ? amc.cycles.length : 0;
-                      const hasRen = cycCount > 1 || (amc.cycles && amc.cycles.some((c) => c.cycle_number > 1));
-                      return (
-                        <option key={amc.id} value={amc.id}>
-                          {amc.contract_id || `AMC-${amc.id}`} • {cName} • {prod} ({vCount} Visits){" "}
-                          {hasRen ? `[🔄 Renewals: ${cycCount} Terms]` : ""}
+                {/* CONTEXTUAL SOURCE DROPDOWN */}
+                {billType === "AMC" && (
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Select AMC Contract
+                    </label>
+                    <select
+                      value={selectedAmcId}
+                      onChange={(e) => handleAmcSelect(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
+                    >
+                      <option value="">-- Select AMC Contract ({amcList.length} available) --</option>
+                      {amcList.map((amc) => {
+                        const cName = amc.customer_name || amc.customer?.name || "Customer";
+                        const prod = amc.product || "Water Purifier";
+                        const vCount = amc.no_of_visits || 4;
+                        const cycCount = Array.isArray(amc.cycles) ? amc.cycles.length : 0;
+                        const hasRen = cycCount > 1 || (amc.cycles && amc.cycles.some((c) => c.cycle_number > 1));
+                        return (
+                          <option key={amc.id} value={amc.id}>
+                            {amc.contract_id || `AMC-${amc.id}`} • {cName} • {prod} ({vCount} Visits){" "}
+                            {hasRen ? `[🔄 Renewals: ${cycCount} Terms]` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <span className="text-[11px] text-slate-400 block">
+                      Auto-populates customer billing/shipping details &amp; AMC pricing
+                    </span>
+                  </div>
+                )}
+
+                {billType === "PROJECT" && (
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Select Project
+                    </label>
+                    <select
+                      value={selectedProjectId}
+                      onChange={(e) => handleProjectSelect(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
+                    >
+                      <option value="">-- Select Project ({projectsList.length} available) --</option>
+                      {projectsList.map((p) => {
+                        const cName = p.customer_name || p.customer_details?.name || p.customer?.name || "Customer";
+                        const rawProd = p.product;
+                        const prodLabel = Array.isArray(rawProd)
+                          ? rawProd.map((x) => (typeof x === "string" ? x : x?.product_name || x?.name)).filter(Boolean).join(", ")
+                          : typeof rawProd === "string"
+                          ? rawProd.replace(/[\[\]'"]/g, "").trim()
+                          : p.title || p.name || "";
+                        return (
+                          <option key={p.id} value={p.id}>
+                            {p.project_code || `PROJ-${p.id}`} • {cName}
+                            {prodLabel ? ` • ${prodLabel}` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <span className="text-[11px] text-slate-400 block">
+                      Auto-populates customer details, project code &amp; project value
+                    </span>
+                  </div>
+                )}
+
+                {billType === "SERVICE" && (
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Select Normal Service / Visit
+                    </label>
+                    <select
+                      value={selectedServiceId}
+                      onChange={(e) => handleServiceSelect(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
+                    >
+                      <option value="">-- Select Service ({servicesList.length} available) --</option>
+                      {servicesList.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.display_label ||
+                            `${s.service_number || `SRV-${s.id}`} • ${s.customer_name || "Customer"}`}
                         </option>
-                      );
-                    })}
-                  </select>
-                  <span className="text-[11px] text-slate-400 block">
-                    Auto-populates customer billing/shipping details &amp; AMC pricing
-                  </span>
-                </div>
+                      ))}
+                    </select>
+                    <span className="text-[11px] text-slate-400 block">
+                      Auto-populates customer details, service reference &amp; service charge
+                    </span>
+                  </div>
+                )}
+
+                {billType === "DIRECT" && (
+                  <div className="space-y-1 flex flex-col justify-center">
+                    <div className="px-3 py-2.5 rounded-lg bg-white border border-slate-200/80 text-xs text-slate-600">
+                      <span className="font-semibold text-slate-800">Direct Non-GST Bill:</span> Enter
+                      customer billing/shipping details and service/product line items manually below.
+                    </div>
+                  </div>
+                )}
 
                 {/* RENEWAL CYCLE SELECTOR - Appears when selected AMC has renewals */}
-                {selectedAmc && (availableCycles.length > 1 || availableCycles.some((c) => c.cycle_number > 1)) && (
+                {billType === "AMC" && selectedAmc && (availableCycles.length > 1 || availableCycles.some((c) => c.cycle_number > 1)) && (
                   <div className="space-y-1 col-span-1 md:col-span-2 bg-sky-50/70 border border-sky-200/90 rounded-lg p-3 animate-fade-in">
                     <label className="block text-xs font-semibold text-slate-700 flex items-center justify-between">
                       <span className="flex items-center gap-1.5 text-sky-900">
@@ -930,7 +1228,7 @@ export default function AddBillOfSupplyModal({
                 )}
 
                 {/* AMC Contract Renewal & Visits Status Pill Banner */}
-                {selectedAmc && (
+                {billType === "AMC" && selectedAmc && (
                   <div className="col-span-1 sm:col-span-2 pt-2.5 mt-1 border-t border-slate-200/80 flex flex-wrap items-center gap-3 bg-white p-2.5 rounded-lg border border-slate-200/70 shadow-2xs">
                     <span
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold ${

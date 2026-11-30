@@ -242,7 +242,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
 
 class BillOfSupplyViewSet(viewsets.ModelViewSet):
     queryset = BillOfSupply.objects.all().prefetch_related('items').select_related(
-        'amc_contract', 'linked_invoice', 'customer', 'billing_detail'
+        'project', 'amc_contract', 'service', 'linked_invoice', 'customer', 'billing_detail'
     ).order_by('-id')
     serializer_class = BillOfSupplySerializer
     permission_classes = [IsAuthenticated]
@@ -261,9 +261,20 @@ class BillOfSupplyViewSet(viewsets.ModelViewSet):
         if customer_id:
             qs = qs.filter(
                 Q(customer_id=customer_id) |
+                Q(project__customer_id=customer_id) |
                 Q(amc_contract__customer_id=customer_id) |
+                Q(service__customer_id=customer_id) |
                 Q(linked_invoice__customer_id=customer_id)
             )
+        project_id = self.request.query_params.get('project')
+        if project_id:
+            qs = qs.filter(project_id=project_id)
+        service_id = self.request.query_params.get('service')
+        if service_id:
+            qs = qs.filter(service_id=service_id)
+        bill_type_param = self.request.query_params.get('bill_type')
+        if bill_type_param and bill_type_param.upper() != 'ALL':
+            qs = qs.filter(bill_type=bill_type_param.upper())
         status_param = self.request.query_params.get('status')
         if status_param and status_param.upper() != 'ALL':
             qs = qs.filter(status=status_param.upper())

@@ -264,6 +264,13 @@ class InvoiceItem(models.Model):
 # BILL OF SUPPLY MODEL (NON-GST FOR AMC & SERVICES)
 # ==============================================================================
 class BillOfSupply(models.Model):
+    BILL_TYPE_CHOICES = [
+        ('AMC', 'AMC Contract'),
+        ('PROJECT', 'Project'),
+        ('SERVICE', 'Service / Repair'),
+        ('DIRECT', 'Direct / Other'),
+    ]
+
     STATUS_CHOICES = [
         ('PAID', 'Paid'),
         ('PARTIALLY_PAID', 'Partially Paid'),
@@ -274,6 +281,7 @@ class BillOfSupply(models.Model):
     bill_number = models.CharField(max_length=50, unique=True, verbose_name="Bill Number")
     bill_date = models.DateField(default=timezone.now, verbose_name="Bill Date")
     bill_time = models.CharField(max_length=20, default="11:00 AM", blank=True, verbose_name="Bill Time")
+    bill_type = models.CharField(max_length=20, choices=BILL_TYPE_CHOICES, default='AMC', verbose_name="Bill Type")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PAID', verbose_name="Status")
 
     # Linked Sources
@@ -281,9 +289,17 @@ class BillOfSupply(models.Model):
         Invoice, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='linked_bills_of_supply', verbose_name="Linked Tax Invoice"
     )
+    project = models.ForeignKey(
+        'lead_management.Project', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='bills_of_supply', verbose_name="Linked Project"
+    )
     amc_contract = models.ForeignKey(
         'amc.AMCContract', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='bills_of_supply', verbose_name="Linked AMC Contract"
+    )
+    service = models.ForeignKey(
+        'amc.AMCService', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='bills_of_supply', verbose_name="Linked Service"
     )
     customer = models.ForeignKey(
         'lead_management.Customer', on_delete=models.SET_NULL, null=True, blank=True,

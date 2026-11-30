@@ -284,12 +284,18 @@ export default function BillOfSupplyManagement() {
       "Sr No": idx + 1,
       "Bill No": b.invoice_number,
       "Bill Date": formatExcelDate(b.invoice_date),
+      "Source Type": b.bill_type || (b.project ? "PROJECT" : b.service ? "SERVICE" : "AMC"),
       "Customer / Client": b.bill_to_name || "-",
       "Contact": b.bill_to_contact || "-",
-      "AMC Contract": b.amc_contract_number || "-",
+      "Source / Reference":
+        b.bill_type === "PROJECT" || b.project_code
+          ? b.project_code || b.po_number || "Project"
+          : b.bill_type === "SERVICE" || b.service_number
+          ? b.service_number || b.po_number || "Service"
+          : b.amc_contract_number || "-",
       "AMC Product": b.amc_contract_product || "-",
-      "Contract Type": b.amc_is_renewal ? `Renewal (Cycle #${b.amc_cycle_number || 2})` : "New AMC",
-      "Service Visits": b.amc_no_of_visits || 4,
+      "Contract Type": b.amc_contract ? (b.amc_is_renewal ? `Renewal (Cycle #${b.amc_cycle_number || 2})` : "New AMC") : (b.bill_type || "DIRECT"),
+      "Service Visits": b.amc_contract ? (b.amc_no_of_visits || 4) : "-",
       "Linked Invoice": b.po_number || "-",
       "Total Amount (₹)": parseFloat(b.grand_total || 0),
       "Received (₹)": parseFloat(b.received_amount || 0),
@@ -367,36 +373,75 @@ export default function BillOfSupplyManagement() {
     },
     {
       key: "amc_info",
-      label: "AMC Contract & Type",
-      render: (r) => (
-        <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
-          <span
-            className="text-slate-800 font-medium text-xs truncate max-w-[110px]"
-            title={r.amc_contract_product || r.amc_contract_number || "AMC"}
-          >
-            {r.amc_contract_product || r.amc_contract_number || "AMC"}
-          </span>
-          {r.amc_is_renewal ? (
-            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider bg-purple-50 text-purple-700 border-purple-200">
-              Renewal
+      label: "Source / Contract",
+      render: (r) => {
+        const bType = (r.bill_type || (r.project ? "PROJECT" : r.service ? "SERVICE" : r.amc_contract ? "AMC" : "DIRECT")).toUpperCase();
+        if (bType === "PROJECT" || r.project_code) {
+          return (
+            <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider bg-indigo-50 text-indigo-700 border-indigo-200">
+                Project
+              </span>
+              <span className="text-slate-800 font-medium text-xs truncate max-w-[110px]" title={r.project_code || r.po_number || "Project"}>
+                {r.project_code || r.po_number || "Project"}
+              </span>
+            </div>
+          );
+        }
+        if (bType === "SERVICE" || r.service_number) {
+          return (
+            <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider bg-amber-50 text-amber-700 border-amber-200">
+                Service
+              </span>
+              <span className="text-slate-800 font-medium text-xs truncate max-w-[110px]" title={r.service_number || r.po_number || "Service"}>
+                {r.service_number || r.po_number || "Service"}
+              </span>
+            </div>
+          );
+        }
+        if (bType === "DIRECT" && !r.amc_contract) {
+          return (
+            <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider bg-slate-100 text-slate-700 border-slate-200">
+                Direct
+              </span>
+            </div>
+          );
+        }
+        return (
+          <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+            <span
+              className="text-slate-800 font-medium text-xs truncate max-w-[110px]"
+              title={r.amc_contract_product || r.amc_contract_number || "AMC"}
+            >
+              {r.amc_contract_product || r.amc_contract_number || "AMC"}
             </span>
-          ) : (
-            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider bg-emerald-50 text-emerald-700 border-emerald-200">
-              New
-            </span>
-          )}
-        </div>
-      ),
+            {r.amc_is_renewal ? (
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider bg-purple-50 text-purple-700 border-purple-200">
+                Renewal
+              </span>
+            ) : (
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider bg-emerald-50 text-emerald-700 border-emerald-200">
+                New
+              </span>
+            )}
+          </div>
+        );
+      },
       className: "min-w-[140px] text-center",
     },
     {
       key: "visits",
       label: "Visits",
-      render: (r) => (
-        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
-          {r.amc_no_of_visits || 4} Visits
-        </span>
-      ),
+      render: (r) =>
+        r.amc_contract ? (
+          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
+            {r.amc_no_of_visits || 4} Visits
+          </span>
+        ) : (
+          <span className="text-slate-300 text-xs">-</span>
+        ),
       className: "whitespace-nowrap text-center",
     },
     {
@@ -530,12 +575,12 @@ export default function BillOfSupplyManagement() {
             <span className="w-1.5 h-10 bg-sky-600 rounded-full block"></span>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900 leading-tight">
-                Bill of Supply (AMC)
+                Bill of Supply
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
                 {loading
                   ? "Synchronizing Bill of Supply records..."
-                  : `Total ${totalCount} records identified across AMC contracts & renewals`}
+                  : `Total ${totalCount} records across AMC contracts, projects & services`}
               </p>
             </div>
           </div>

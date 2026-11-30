@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import axios from "axios";
+import Select from "react-select";
 import { State, City } from "country-state-city";
 import { RxCross2 } from "react-icons/rx";
 import {
@@ -226,6 +227,7 @@ export default function AddInvoiceModal({
 
   // Payment & Balances
   const [receivedAmount, setReceivedAmount] = useState(0);
+  const [receivedEditedManually, setReceivedEditedManually] = useState(false);
   const [paymentMode, setPaymentMode] = useState("ICICI BANK");
   const [previousBalance, setPreviousBalance] = useState(0);
   const [currentBalance, setCurrentBalance] = useState(0);
@@ -482,7 +484,10 @@ export default function AddInvoiceModal({
                 price_per_unit: parseFloat(it.price_per_unit) || 0,
                 discount_percent: parseFloat(it.discount_percent) || 0,
                 discount_amount: parseFloat(it.discount_amount) || 0,
-                gst_rate: parseFloat(it.gst_rate ?? it.gst_percent) || 18,
+                gst_rate: (() => {
+                  const parsed = parseFloat(it.gst_rate ?? it.gst_percent);
+                  return Number.isFinite(parsed) ? parsed : 18;
+                })(),
                 gst_amount: parseFloat(it.gst_amount) || 0,
                 taxable_amount: parseFloat(it.taxable_amount) || 0,
                 total_amount: parseFloat(it.total_amount) || 0,
@@ -960,6 +965,40 @@ export default function AddInvoiceModal({
     setPlaceOfSupply(placeSupply);
   };
 
+  const productOptions = useMemo(() => {
+    return (availableProducts || []).map((p) => ({
+      value: p.id,
+      label: `${p.name || p.product_name || "Product"}${p.capacity ? ` (${p.capacity})` : ""}`,
+      product: p,
+    }));
+  }, [availableProducts]);
+
+  const handleSelectProduct = (product) => {
+    if (!product) return;
+    const price = parseFloat(product.unit_price) || 0;
+    const parsedGst = parseFloat(product.gst_percentage ?? product.gst_rate);
+    const gstRate = Number.isFinite(parsedGst) ? parsedGst : 18;
+    const gstAmt = parseFloat(((price * gstRate) / 100).toFixed(2));
+    setItems((prev) => [
+      ...prev,
+      {
+        item_name: product.name || product.product_name || "",
+        product_code: product.product_code || "",
+        description: product.description || "",
+        hsn_sac: product.hsn_sac_code || product.hsn_sac || "8421",
+        quantity: 1,
+        unit: String(product.unit || "NOS").toUpperCase(),
+        price_per_unit: price,
+        discount_percent: 0,
+        discount_amount: 0,
+        gst_rate: gstRate,
+        gst_amount: gstAmt,
+        taxable_amount: price,
+        total_amount: parseFloat((price + gstAmt).toFixed(2)),
+      },
+    ]);
+  };
+
   // Add Item to Invoice
   const handleAddItem = () => {
     setItems((prev) => [
@@ -1008,7 +1047,9 @@ export default function AddInvoiceModal({
       }
 
       const taxable = Math.max(0, gross - discAmt);
-      const gstRate = parseFloat(field === "gst_rate" ? value : cur.gst_rate) || 0;
+      const rawGst = field === "gst_rate" ? value : cur.gst_rate;
+      const parsedGst = parseFloat(rawGst);
+      const gstRate = Number.isFinite(parsedGst) ? Math.max(0, Math.min(100, parsedGst)) : 0;
       const gstAmt = parseFloat(((taxable * gstRate) / 100).toFixed(2));
       const lineTotal = parseFloat((taxable + gstAmt).toFixed(2));
 
@@ -1027,6 +1068,7 @@ export default function AddInvoiceModal({
     let discountTotal = 0;
     let taxableTotal = 0;
     let totalGst = 0;
+    const rateSet = new Set();
 
     items.forEach((it) => {
       const qty = parseFloat(it.quantity) || 0;
@@ -1034,14 +1076,20 @@ export default function AddInvoiceModal({
       const gross = qty * rate;
       const disc = parseFloat(it.discount_amount) || 0;
       const taxable = Math.max(0, gross - disc);
-      const gstRate = parseFloat(it.gst_rate) || 0;
+      const parsedGst = parseFloat(it.gst_rate);
+      const gstRate = Number.isFinite(parsedGst) ? Math.max(0, Math.min(100, parsedGst)) : 0;
       const gst = (taxable * gstRate) / 100;
 
+      rateSet.add(gstRate);
       subtotal += gross;
       discountTotal += disc;
       taxableTotal += taxable;
       totalGst += gst;
     });
+
+    const uniformGstRate = rateSet.size === 1 ? Array.from(rateSet)[0] : null;
+    const igstRateLabel = uniformGstRate !== null ? `${Number(uniformGstRate.toFixed(2))}%` : "";
+    const halfRateLabel = uniformGstRate !== null ? `${Number((uniformGstRate / 2).toFixed(2))}%` : "";
 
     const isIntrastate =
       (billToState || "").toLowerCase().includes("maharashtra") ||
@@ -1069,9 +1117,12 @@ export default function AddInvoiceModal({
       subtotal: parseFloat(subtotal.toFixed(2)),
       discountTotal: parseFloat(discountTotal.toFixed(2)),
       taxableTotal: parseFloat(taxableTotal.toFixed(2)),
+      totalGst: parseFloat(totalGst.toFixed(2)),
       cgstAmount,
       sgstAmount,
       igstAmount,
+      igstRateLabel,
+      halfRateLabel,
       roundOff,
       grandTotal: roundedGrandTotal,
       balance: parseFloat(balance.toFixed(2)),
@@ -1080,12 +1131,18 @@ export default function AddInvoiceModal({
     };
   }, [items, billToState, receivedAmount]);
 
-  // Set default received amount to grand total on create
+  // Reset manual received flag when modal closes and keep default received synced in Add mode
   useEffect(() => {
-    if (!isEdit && calculation.grandTotal > 0 && receivedAmount === 0) {
+    if (!isOpen) {
+      setReceivedEditedManually(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isEdit && isOpen && !receivedEditedManually) {
       setReceivedAmount(calculation.grandTotal);
     }
-  }, [calculation.grandTotal, isEdit]);
+  }, [calculation.grandTotal, isEdit, isOpen, receivedEditedManually]);
 
   // SUBMIT FORM
   const handleSubmit = async (e) => {
@@ -1181,8 +1238,8 @@ export default function AddInvoiceModal({
           selectedTerms.length > 0
             ? selectedTerms.map((t) => `${t.name}: ${t.description}`).join("\n")
             : isEdit
-            ? termsAndConditions
-            : "",
+              ? termsAndConditions
+              : "",
         terms_and_conditions: selectedTerms,
         status: calculation.balance <= 0 ? "PAID" : parseFloat(receivedAmount) > 0 ? "PARTIALLY_PAID" : "UNPAID",
 
@@ -1192,7 +1249,8 @@ export default function AddInvoiceModal({
           const gross = qty * rate;
           const disc = parseFloat(it.discount_amount) || 0;
           const taxable = Math.max(0, gross - disc);
-          const gstRate = parseFloat(it.gst_rate) || 18;
+          const parsedGst = parseFloat(it.gst_rate);
+          const gstRate = Number.isFinite(parsedGst) ? Math.max(0, Math.min(100, parsedGst)) : 0;
           const gstAmt = parseFloat(((taxable * gstRate) / 100).toFixed(2));
           const isIntrastate = (billToState || "").toLowerCase().includes("maharashtra") || (billToState || "").startsWith("27");
 
@@ -1247,8 +1305,8 @@ export default function AddInvoiceModal({
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 animate-fade-in font-sans">
-      <div className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-3xl w-full mx-auto my-6 relative max-h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 lg:pl-64 p-3 sm:p-4 animate-fade-in font-sans">
+      <div className="bg-white rounded-xl shadow-xl border border-slate-100 max-w-4xl w-full mx-auto relative max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header Bar matching AddLeadForm */}
         <div className="bg-white px-6 pt-5 pb-3 flex justify-between items-start border-b border-slate-100 shrink-0">
           <div>
@@ -1290,22 +1348,20 @@ export default function AddInvoiceModal({
                 <button
                   type="button"
                   onClick={() => setDocumentType("TAX_INVOICE")}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                    documentType === "TAX_INVOICE"
-                      ? "bg-sky-600 text-white shadow-xs"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${documentType === "TAX_INVOICE"
+                    ? "bg-sky-600 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                    }`}
                 >
                   Tax Invoice
                 </button>
                 <button
                   type="button"
                   onClick={() => setDocumentType("PROFORMA")}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                    documentType === "PROFORMA"
-                      ? "bg-amber-600 text-white shadow-xs"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${documentType === "PROFORMA"
+                    ? "bg-amber-600 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                    }`}
                 >
                   Proforma Invoice
                 </button>
@@ -1481,9 +1537,8 @@ export default function AddInvoiceModal({
                               AMC Contract &amp; Renewal Term Details
                             </span>
                           </div>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                            activeAmcInfo.isRenewal ? "bg-amber-100 text-amber-800 border-amber-200" : "bg-emerald-100 text-emerald-800 border-emerald-200"
-                          }`}>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${activeAmcInfo.isRenewal ? "bg-amber-100 text-amber-800 border-amber-200" : "bg-emerald-100 text-emerald-800 border-emerald-200"
+                            }`}>
                             {activeAmcInfo.cycleLabel} • {activeAmcInfo.status.toUpperCase()}
                           </span>
                         </div>
@@ -1968,78 +2023,110 @@ export default function AddInvoiceModal({
               )}
             </div>
 
-            {/* 5. INVOICE LINE ITEMS */}
+            {/* 5. INVOICE LINE ITEMS (Styled matching AddQuotation) */}
             <div className="space-y-3 pt-1">
-              <div className="flex items-center justify-between pb-1 border-b border-slate-100">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
-                  <Package className="w-3.5 h-3.5 text-blue-600" />
-                  Line Items & Products ({items.length})
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Line Items * ({items.length})
                 </h4>
-                <span className="text-[11px] text-slate-400 font-medium">
-                  Auto-populated from source
-                </span>
+                <button
+                  type="button"
+                  onClick={handleAddItem}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors cursor-pointer"
+                >
+                  <MdAdd size={15} />
+                  Add Custom Row
+                </button>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-slate-200 shadow-2xs">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+              <div className="space-y-1">
+                <Select
+                  options={productOptions}
+                  value={null}
+                  placeholder="Search and select product to add..."
+                  isClearable
+                  onChange={(selected) => {
+                    if (selected) {
+                      handleSelectProduct(selected.product);
+                    }
+                  }}
+                  styles={{
+                    control: (base) => ({
+                      ...base,
+                      minHeight: "38px",
+                      fontSize: "13px",
+                      borderColor: "#e2e8f0",
+                      borderRadius: "0.5rem",
+                      "&:hover": { borderColor: "#cbd5e1" },
+                    }),
+                    menu: (base) => ({ ...base, zIndex: 50, fontSize: "12px" }),
+                  }}
+                />
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200/80 rounded-lg shadow-2xs bg-white">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
                     <tr>
-                      <th className="py-2.5 px-3 w-8 text-center">#</th>
-                      <th className="py-2.5 px-3 min-w-[220px]">Item Name & Description</th>
-                      <th className="py-2.5 px-2 w-20 text-center">HSN/SAC</th>
-                      <th className="py-2.5 px-2 w-16 text-center">Qty</th>
-                      <th className="py-2.5 px-2 w-20 text-center">Unit</th>
-                      <th className="py-2.5 px-2 w-24 text-right">Price / Unit (₹)</th>
-                      <th className="py-2.5 px-2 w-20 text-right">Discount (₹)</th>
-                      <th className="py-2.5 px-2 w-20 text-center">GST %</th>
-                      <th className="py-2.5 px-3 w-28 text-right">Amount (₹)</th>
-                      <th className="py-2.5 px-2 w-10 text-center"></th>
+                      <th className="px-2 py-2 text-left">#</th>
+                      <th className="px-2.5 py-2 text-left min-w-[190px]">Product</th>
+                      <th className="px-1.5 py-2 text-left">HSN/SAC</th>
+                      <th className="px-1.5 py-2 text-center">Qty</th>
+                      <th className="px-1.5 py-2 text-center">Unit</th>
+                      <th className="px-1.5 py-2 text-right">Unit Price</th>
+                      <th className="px-1.5 py-2 text-center">Disc (₹)</th>
+                      <th className="px-1.5 py-2 text-center">GST %</th>
+                      <th className="px-2 py-2 text-right">Total</th>
+                      <th className="px-1.5 py-2 text-center">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {items.map((item, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50/50">
-                        <td className="py-2 px-3 text-center text-slate-400 font-bold">{idx + 1}</td>
-                        <td className="py-2 px-3 space-y-1">
+                      <tr key={idx} className="hover:bg-slate-50/50 align-top">
+                        <td className="px-2 py-2.5 text-slate-400 font-medium">{idx + 1}</td>
+                        <td className="px-2.5 py-2">
                           <input
                             type="text"
                             value={item.item_name}
                             onChange={(e) => handleItemChange(idx, "item_name", e.target.value)}
                             placeholder="Item name / product model..."
-                            className="w-full px-2 py-1 text-xs font-semibold text-slate-800 border border-slate-200 rounded focus:ring-1 focus:ring-sky-500 bg-white"
+                            className="w-full font-semibold text-slate-900 border border-transparent hover:border-slate-200 focus:border-blue-500 rounded px-1.5 py-0.5 focus:outline-none bg-transparent focus:bg-white transition-colors"
                             required
                           />
-                          <input
-                            type="text"
+                          {item.product_code && (
+                            <div className="text-[10px] text-slate-400 px-1.5">{item.product_code}</div>
+                          )}
+                          <textarea
+                            rows={2}
                             value={item.description}
                             onChange={(e) => handleItemChange(idx, "description", e.target.value)}
-                            placeholder="Specifications, contract period, visits, warranty, etc."
-                            className="w-full px-2 py-0.5 text-[11px] text-slate-500 border border-slate-100 rounded focus:ring-1 focus:ring-sky-500 bg-white"
+                            placeholder="Description (specifications, warranty, etc.)..."
+                            className="w-full mt-1 text-[11px] text-slate-600 border border-slate-200 rounded-md px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white resize-y"
                           />
                         </td>
-                        <td className="py-2 px-2">
+                        <td className="px-1.5 py-2">
                           <input
                             type="text"
                             value={item.hsn_sac}
                             onChange={(e) => handleItemChange(idx, "hsn_sac", e.target.value)}
-                            className="w-full px-1.5 py-1 text-xs text-center border border-slate-200 rounded focus:ring-1 focus:ring-sky-500 bg-white"
+                            className="w-16 px-1.5 py-1 border border-slate-200 rounded text-slate-600 text-left bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                           />
                         </td>
-                        <td className="py-2 px-2">
+                        <td className="px-1.5 py-2 text-center">
                           <input
                             type="number"
-                            min="1"
+                            min="0.01"
                             step="any"
                             value={item.quantity}
                             onChange={(e) => handleItemChange(idx, "quantity", e.target.value)}
-                            className="w-full px-1.5 py-1 text-xs text-center border border-slate-200 rounded focus:ring-1 focus:ring-sky-500 bg-white"
+                            className="w-14 px-1.5 py-1 border border-slate-200 rounded text-center bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                           />
                         </td>
-                        <td className="py-2 px-2">
+                        <td className="px-1.5 py-2 text-center">
                           <select
-                            value={item.unit}
+                            value={String(item.unit || "NOS").toUpperCase()}
                             onChange={(e) => handleItemChange(idx, "unit", e.target.value)}
-                            className="w-full px-1 py-1 text-xs text-center border border-slate-200 rounded focus:ring-1 focus:ring-sky-500 bg-white"
+                            className="w-[68px] px-1 py-1 border border-slate-200 rounded text-center bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                           >
                             <option value="NOS">NOS</option>
                             <option value="SET">SET</option>
@@ -2049,48 +2136,47 @@ export default function AddInvoiceModal({
                             <option value="MTR">MTR</option>
                           </select>
                         </td>
-                        <td className="py-2 px-2">
+                        <td className="px-1.5 py-2 text-right">
                           <input
                             type="number"
                             min="0"
-                            step="any"
+                            step="0.01"
                             value={item.price_per_unit}
                             onChange={(e) => handleItemChange(idx, "price_per_unit", e.target.value)}
-                            className="w-full px-2 py-1 text-xs text-right font-medium border border-slate-200 rounded focus:ring-1 focus:ring-sky-500 bg-white"
+                            className="w-20 px-1.5 py-1 border border-slate-200 rounded text-right bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                           />
                         </td>
-                        <td className="py-2 px-2">
+                        <td className="px-1.5 py-2 text-center">
                           <input
                             type="number"
                             min="0"
-                            step="any"
-                            value={item.discount_amount}
+                            step="0.01"
+                            value={item.discount_amount ?? 0}
                             onChange={(e) => handleItemChange(idx, "discount_amount", e.target.value)}
-                            className="w-full px-2 py-1 text-xs text-right border border-slate-200 rounded focus:ring-1 focus:ring-sky-500 bg-white"
+                            className="w-16 px-1.5 py-1 border border-slate-200 rounded text-center bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            placeholder="0"
                           />
                         </td>
-                        <td className="py-2 px-2">
-                          <select
-                            value={item.gst_rate}
+                        <td className="px-1.5 py-2 text-center">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.01"
+                            value={item.gst_rate ?? 0}
                             onChange={(e) => handleItemChange(idx, "gst_rate", e.target.value)}
-                            className="w-full px-1 py-1 text-xs text-center border border-slate-200 rounded focus:ring-1 focus:ring-sky-500 bg-white font-medium"
-                          >
-                            <option value="0">0%</option>
-                            <option value="5">5%</option>
-                            <option value="12">12%</option>
-                            <option value="18">18%</option>
-                            <option value="28">28%</option>
-                          </select>
+                            className="w-14 px-1.5 py-1 border border-slate-200 rounded text-center bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          />
                         </td>
-                        <td className="py-2 px-3 text-right font-bold text-slate-900">
-                          ₹{parseFloat(item.total_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        <td className="px-2 py-2 text-right font-semibold text-slate-900 whitespace-nowrap">
+                          ₹{parseFloat(item.total_amount || 0).toFixed(2)}
                         </td>
-                        <td className="py-2 px-2 text-center">
+                        <td className="px-1.5 py-2 text-center">
                           {items.length > 1 && (
                             <button
                               type="button"
                               onClick={() => handleRemoveItem(idx)}
-                              className="text-slate-400 hover:text-red-600 p-1 rounded transition-colors cursor-pointer"
+                              className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition-colors cursor-pointer"
                               title="Delete Item"
                             >
                               <MdDelete size={16} />
@@ -2100,6 +2186,48 @@ export default function AddInvoiceModal({
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot className="bg-slate-50 border-t border-slate-200 font-medium">
+                    <tr>
+                      <td colSpan="8" className="px-3 py-1.5 text-right text-slate-600">Subtotal:</td>
+                      <td className="px-3 py-1.5 text-right font-semibold text-slate-900 whitespace-nowrap">
+                        ₹{calculation.taxableTotal.toFixed(2)}
+                      </td>
+                      <td></td>
+                    </tr>
+                    <tr>
+                      <td colSpan="8" className="px-3 py-1.5 text-right text-slate-600">
+                        {calculation.totalGst === 0
+                          ? "GST (0%):"
+                          : calculation.igstAmount > 0
+                          ? `GST (${calculation.igstRateLabel ? `IGST ${calculation.igstRateLabel}` : "IGST"}):`
+                          : `GST (${
+                              calculation.halfRateLabel
+                                ? `CGST ${calculation.halfRateLabel} + SGST ${calculation.halfRateLabel} = ${calculation.igstRateLabel}`
+                                : "CGST + SGST"
+                            }):`}
+                      </td>
+                      <td className="px-3 py-1.5 text-right font-semibold text-slate-900 whitespace-nowrap">
+                        ₹{calculation.totalGst.toFixed(2)}
+                      </td>
+                      <td></td>
+                    </tr>
+                    {calculation.discountTotal > 0 && (
+                      <tr>
+                        <td colSpan="8" className="px-3 py-1.5 text-right text-emerald-600">Discount:</td>
+                        <td className="px-3 py-1.5 text-right font-semibold text-emerald-600 whitespace-nowrap">
+                          - ₹{calculation.discountTotal.toFixed(2)}
+                        </td>
+                        <td></td>
+                      </tr>
+                    )}
+                    <tr className="border-t border-slate-200 font-bold text-slate-900">
+                      <td colSpan="8" className="px-3 py-2 text-right">Grand Total:</td>
+                      <td className="px-3 py-2 text-right text-blue-600 text-sm whitespace-nowrap">
+                        ₹{calculation.grandTotal.toFixed(2)}
+                      </td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -2181,11 +2309,11 @@ export default function AddInvoiceModal({
                   {calculation.cgstAmount > 0 && (
                     <>
                       <div className="flex justify-between text-slate-600 pt-1">
-                        <span>CGST (9.0%):</span>
+                        <span>CGST{calculation.halfRateLabel ? ` (${calculation.halfRateLabel})` : ""}:</span>
                         <span className="font-semibold text-slate-800">₹{calculation.cgstAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                       </div>
                       <div className="flex justify-between text-slate-600 pt-1">
-                        <span>SGST (9.0%):</span>
+                        <span>SGST{calculation.halfRateLabel ? ` (${calculation.halfRateLabel})` : ""}:</span>
                         <span className="font-semibold text-slate-800">₹{calculation.sgstAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                       </div>
                     </>
@@ -2193,8 +2321,15 @@ export default function AddInvoiceModal({
 
                   {calculation.igstAmount > 0 && (
                     <div className="flex justify-between text-slate-600 pt-1">
-                      <span>IGST (18.0%):</span>
+                      <span>IGST{calculation.igstRateLabel ? ` (${calculation.igstRateLabel})` : ""}:</span>
                       <span className="font-semibold text-slate-800">₹{calculation.igstAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  )}
+
+                  {calculation.totalGst === 0 && (
+                    <div className="flex justify-between text-slate-500 pt-1">
+                      <span>GST (0%):</span>
+                      <span className="font-semibold text-slate-700">₹0.00</span>
                     </div>
                   )}
 
@@ -2223,7 +2358,10 @@ export default function AddInvoiceModal({
                         min="0"
                         step="any"
                         value={receivedAmount}
-                        onChange={(e) => setReceivedAmount(e.target.value)}
+                        onChange={(e) => {
+                          setReceivedEditedManually(true);
+                          setReceivedAmount(e.target.value);
+                        }}
                         className="w-full px-2 py-1 text-xs font-bold text-emerald-700 border border-slate-200 rounded bg-white"
                       />
                     </div>
@@ -2279,21 +2417,20 @@ export default function AddInvoiceModal({
             type="submit"
             form="taxInvoiceForm"
             disabled={saving}
-            className={`px-5 py-2 text-xs font-semibold text-white rounded-lg transition-colors shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
-              documentType === "PROFORMA"
-                ? "bg-amber-600 hover:bg-amber-700 shadow-amber-500/10"
-                : "bg-sky-600 hover:bg-sky-700 shadow-sky-500/10"
-            }`}
+            className={`px-5 py-2 text-xs font-semibold text-white rounded-lg transition-colors shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${documentType === "PROFORMA"
+              ? "bg-amber-600 hover:bg-amber-700 shadow-amber-500/10"
+              : "bg-sky-600 hover:bg-sky-700 shadow-sky-500/10"
+              }`}
           >
             {saving
               ? "Saving..."
               : isEdit
-              ? documentType === "PROFORMA"
-                ? "Update Proforma Invoice"
-                : "Update Tax Invoice"
-              : documentType === "PROFORMA"
-              ? "Save & Generate Proforma"
-              : "Save & Generate Invoice"}
+                ? documentType === "PROFORMA"
+                  ? "Update Proforma Invoice"
+                  : "Update Tax Invoice"
+                : documentType === "PROFORMA"
+                  ? "Save & Generate Proforma"
+                  : "Save & Generate Invoice"}
           </button>
         </div>
       </div>
