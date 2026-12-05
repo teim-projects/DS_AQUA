@@ -21,6 +21,27 @@ import {
 import Swal from "sweetalert2";
 import { getBaseApiUrl } from "../../utils/apiConfig";
 import QuotationTermsSelector from "../terms_conditions/QuotationTermsSelector";
+import SearchableSelect from "../common/SearchableSelect";
+import SearchableCustomerSelect from "../common/SearchableCustomerSelect";
+
+const getDcProjectLabel = (p) => {
+  const cName = p.customer_name || p.customer_details?.company_name || "Client";
+  return `${p.project_code || `PRJ-${p.id}`} • ${cName} • ₹${parseFloat(p.project_value || 0).toLocaleString()}`;
+};
+const getDcAmcLabel = (amc) => {
+  const cName = amc.customer_name || amc.customer?.name || "Client";
+  const prod = amc.product || "Water Purifier";
+  const cycCount = Array.isArray(amc.cycles) ? amc.cycles.length : 0;
+  const hasRen = cycCount > 1 || (amc.cycles && amc.cycles.some((c) => c.cycle_number > 1));
+  return `${amc.contract_id || `AMC-${amc.id}`} • ${cName} • ${prod} (${amc.no_of_visits || 4} Visits)${hasRen ? ` [Renewals: ${cycCount} Terms]` : ""}`;
+};
+const getDcServiceLabel = (s) => {
+  const cName = s.customer_name || s.customer_details?.company_name || "Client";
+  const srvNum = s.service_number || s.visit_number || `SRV-${s.id}`;
+  return `${srvNum} • ${cName} • ${s.service_type || "Service Visit"}`;
+};
+const getDcCustomerLabel = (c) =>
+  `${c.customer_code ? `${c.customer_code} • ` : ""}${c.company_name || c.name} (${c.city || "India"})`;
 
 function numberToIndianWords(num) {
   if (num === null || num === undefined || isNaN(num) || num === 0) {
@@ -87,6 +108,7 @@ export default function AddDeliveryChallanModal({
   const [projectsList, setProjectsList] = useState([]);
   const [amcList, setAmcList] = useState([]);
   const [servicesList, setServicesList] = useState([]);
+  const [customersList, setCustomersList] = useState([]);
   const [inventoryItems, setInventoryItems] = useState([]);
   const [invoicesList, setInvoicesList] = useState([]);
 
@@ -264,8 +286,8 @@ export default function AddDeliveryChallanModal({
 
     // Fetch Projects
     axios
-      .get(`${baseApi}/lead/projects/?limit=500`, { headers })
-      .catch(() => axios.get(`${baseApi}/projects/?limit=500`, { headers }))
+      .get(`${baseApi}/lead/projects/?limit=2000`, { headers })
+      .catch(() => axios.get(`${baseApi}/projects/?limit=2000`, { headers }))
       .then((res) => {
         if (!isMounted) return;
         setProjectsList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -274,8 +296,8 @@ export default function AddDeliveryChallanModal({
 
     // Fetch AMC Contracts
     axios
-      .get(`${baseApi}/lead/amc/contracts/?limit=500`, { headers })
-      .catch(() => axios.get(`${baseApi}/amc/contracts/?limit=500`, { headers }))
+      .get(`${baseApi}/lead/amc/contracts/?limit=2000`, { headers })
+      .catch(() => axios.get(`${baseApi}/amc/contracts/?limit=2000`, { headers }))
       .then((res) => {
         if (!isMounted) return;
         setAmcList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -284,17 +306,26 @@ export default function AddDeliveryChallanModal({
 
     // Fetch Services
     axios
-      .get(`${baseApi}/lead/amc/services/?limit=500`, { headers })
-      .catch(() => axios.get(`${baseApi}/amc/services/?limit=500`, { headers }))
+      .get(`${baseApi}/lead/amc/services/?limit=2000`, { headers })
+      .catch(() => axios.get(`${baseApi}/amc/services/?limit=2000`, { headers }))
       .then((res) => {
         if (!isMounted) return;
         setServicesList(Array.isArray(res.data) ? res.data : res.data?.results || []);
       })
       .catch((e) => console.warn("Failed to fetch services:", e));
 
+    // Fetch Customers
+    axios
+      .get(`${baseApi}/lead/customer/?limit=5000`, { headers })
+      .then((res) => {
+        if (!isMounted) return;
+        setCustomersList(Array.isArray(res.data) ? res.data : res.data?.results || []);
+      })
+      .catch((e) => console.warn("Failed to fetch customers:", e));
+
     // Fetch Inventory Items
     axios
-      .get(`${baseApi}/inventory/items/?limit=500`, { headers })
+      .get(`${baseApi}/inventory/items/?limit=2000`, { headers })
       .then((res) => {
         if (!isMounted) return;
         setInventoryItems(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -303,7 +334,7 @@ export default function AddDeliveryChallanModal({
 
     // Fetch Created Invoices for optional linking
     axios
-      .get(`${baseApi}/invoice/invoices/?limit=500`, { headers })
+      .get(`${baseApi}/invoice/invoices/?limit=2000`, { headers })
       .then((res) => {
         if (!isMounted) return;
         setInvoicesList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -718,6 +749,24 @@ export default function AddDeliveryChallanModal({
       });
   };
 
+  // Auto-populate Direct Customer selection
+  const handleDirectCustomerSelect = (cId) => {
+    setSelectedCustomerId(cId);
+    if (!cId) return;
+    const cust = customersList.find((c) => String(c.id) === String(cId));
+    if (!cust) return;
+    const company = cust.company_name || cust.name || "";
+    setBillToCompanyName(company ? `M/S. ${company.toUpperCase()}` : "");
+    setBillToContactPerson(cust.contact_person || cust.name || "");
+    setBillToContact(cust.contact_number || cust.phone_number || cust.mobile_number || cust.phone || "");
+    setBillToEmail(cust.email || "");
+    setBillToGstin(cust.gst_number || cust.gstin || "");
+    setBillToPan(cust.pan_number || "");
+    setBillToState(cust.state || "Maharashtra");
+    setBillToCity(cust.city || "Pune");
+    setBillToAddress(cust.billing_address || cust.address || "");
+  };
+
   // Add Item from Inventory Master Dropdown
   const handleAddFromInventory = () => {
     if (!selectedInventoryItem) return;
@@ -1003,6 +1052,7 @@ export default function AddDeliveryChallanModal({
                         setSelectedCycle(null);
                         setAvailableCycles([]);
                         setSelectedServiceId("");
+                        setSelectedCustomerId("");
                       }}
                       className={`p-3 rounded-lg text-left transition-all border cursor-pointer ${
                         active
@@ -1028,21 +1078,16 @@ export default function AddDeliveryChallanModal({
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Select Project
                   </label>
-                  <select
+                  <SearchableSelect
+                    inputId="dc-project-select"
+                    items={projectsList}
                     value={selectedProjectId}
-                    onChange={(e) => handleProjectSelect(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                  >
-                    <option value="">-- Choose Project ({projectsList.length} available) --</option>
-                    {projectsList.map((p) => {
-                      const cName = p.customer_name || p.customer_details?.company_name || "Client";
-                      return (
-                        <option key={p.id} value={p.id}>
-                          {p.project_code || `PRJ-${p.id}`} • {cName} • ₹{parseFloat(p.project_value || 0).toLocaleString()}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    onChange={handleProjectSelect}
+                    getOptionLabel={getDcProjectLabel}
+                    placeholder={`Search Project (${projectsList.length} available)...`}
+                    noOptionsText="No matching projects found"
+                    accent="sky"
+                  />
                 </div>
               )}
 
@@ -1052,25 +1097,16 @@ export default function AddDeliveryChallanModal({
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
                       Select AMC Contract
                     </label>
-                    <select
+                    <SearchableSelect
+                      inputId="dc-amc-select"
+                      items={amcList}
                       value={selectedAmcId}
-                      onChange={(e) => handleAmcSelect(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                    >
-                      <option value="">-- Choose AMC Contract ({amcList.length} available) --</option>
-                      {amcList.map((amc) => {
-                        const cName = amc.customer_name || amc.customer?.name || "Client";
-                        const prod = amc.product || "Water Purifier";
-                        const cycCount = Array.isArray(amc.cycles) ? amc.cycles.length : 0;
-                        const hasRen = cycCount > 1 || (amc.cycles && amc.cycles.some((c) => c.cycle_number > 1));
-                        return (
-                          <option key={amc.id} value={amc.id}>
-                            {amc.contract_id || `AMC-${amc.id}`} • {cName} • {prod} ({amc.no_of_visits || 4} Visits){" "}
-                            {hasRen ? `[🔄 Renewals: ${cycCount} Terms]` : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
+                      onChange={handleAmcSelect}
+                      getOptionLabel={getDcAmcLabel}
+                      placeholder={`Search AMC Contract (${amcList.length} available)...`}
+                      noOptionsText="No matching AMC contracts found"
+                      accent="sky"
+                    />
                   </div>
 
                   {/* RENEWAL CYCLE SELECTOR - Appears when selected AMC has renewals */}
@@ -1137,22 +1173,33 @@ export default function AddDeliveryChallanModal({
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Select Service Job / Visit
                   </label>
-                  <select
+                  <SearchableSelect
+                    inputId="dc-service-select"
+                    items={servicesList}
                     value={selectedServiceId}
-                    onChange={(e) => handleServiceSelect(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                  >
-                    <option value="">-- Choose Service Job ({servicesList.length} available) --</option>
-                    {servicesList.map((s) => {
-                      const cName = s.customer_name || s.customer_details?.company_name || "Client";
-                      const srvNum = s.service_number || s.visit_number || `SRV-${s.id}`;
-                      return (
-                        <option key={s.id} value={s.id}>
-                          {srvNum} • {cName} • {s.service_type || "Service Visit"}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    onChange={handleServiceSelect}
+                    getOptionLabel={getDcServiceLabel}
+                    placeholder={`Search Service Job (${servicesList.length} available)...`}
+                    noOptionsText="No matching service jobs found"
+                    accent="sky"
+                  />
+                </div>
+              )}
+
+              {challanType === "DIRECT" && (
+                <div className="pt-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Select Existing Customer (Optional)
+                  </label>
+                  <SearchableCustomerSelect
+                    inputId="dc-direct-customer-select"
+                    customers={customersList}
+                    value={selectedCustomerId}
+                    onChange={handleDirectCustomerSelect}
+                    formatLabel={getDcCustomerLabel}
+                    placeholder={`Type to search customer (${customersList.length} available)...`}
+                    accent="sky"
+                  />
                 </div>
               )}
             </div>

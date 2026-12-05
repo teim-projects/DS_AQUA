@@ -13,6 +13,33 @@ import {
 import { Briefcase, ShieldAlert, Wrench, UserCheck } from "lucide-react";
 import { getBaseApiUrl } from "../../utils/apiConfig";
 import QuotationTermsSelector from "../terms_conditions/QuotationTermsSelector";
+import SearchableSelect from "../common/SearchableSelect";
+import SearchableCustomerSelect from "../common/SearchableCustomerSelect";
+
+const getBosInvoiceLabel = (inv) =>
+  `#${inv.invoice_number} • ${inv.bill_to_name} (₹${parseFloat(inv.grand_total || 0).toLocaleString("en-IN")}) • ${inv.invoice_date}`;
+const getBosAmcLabel = (amc) => {
+  const cName = amc.customer_name || amc.customer?.name || "Customer";
+  const prod = amc.product || "Water Purifier";
+  const vCount = amc.no_of_visits || 4;
+  const cycCount = Array.isArray(amc.cycles) ? amc.cycles.length : 0;
+  const hasRen = cycCount > 1 || (amc.cycles && amc.cycles.some((c) => c.cycle_number > 1));
+  return `${amc.contract_id || `AMC-${amc.id}`} • ${cName} • ${prod} (${vCount} Visits)${hasRen ? ` [Renewals: ${cycCount} Terms]` : ""}`;
+};
+const getBosProjectLabel = (p) => {
+  const cName = p.customer_name || p.customer_details?.name || p.customer?.name || "Customer";
+  const rawProd = p.product;
+  const prodLabel = Array.isArray(rawProd)
+    ? rawProd.map((x) => (typeof x === "string" ? x : x?.product_name || x?.name)).filter(Boolean).join(", ")
+    : typeof rawProd === "string"
+    ? rawProd.replace(/[\[\]'"]/g, "").trim()
+    : p.title || p.name || "";
+  return `${p.project_code || `PROJ-${p.id}`} • ${cName}${prodLabel ? ` • ${prodLabel}` : ""}`;
+};
+const getBosServiceLabel = (s) =>
+  s.display_label || `${s.service_number || `SRV-${s.id}`} • ${s.customer_name || "Customer"}`;
+const getBosCustomerLabel = (c) =>
+  `${c.customer_code ? `${c.customer_code} • ` : ""}${c.company_name || c.name} (${c.city || "India"})`;
 
 // Live Indian Currency Number to Words Converter
 function numberToIndianWords(amount) {
@@ -76,6 +103,7 @@ export default function AddBillOfSupplyModal({
   const [amcList, setAmcList] = useState([]);
   const [projectsList, setProjectsList] = useState([]);
   const [servicesList, setServicesList] = useState([]);
+  const [customersList, setCustomersList] = useState([]);
   const [invoicesList, setInvoicesList] = useState([]);
   const [billingDetailsList, setBillingDetailsList] = useState([]);
 
@@ -247,7 +275,7 @@ export default function AddBillOfSupplyModal({
 
     // Fetch Created Invoices for dropdown
     axios
-      .get(`${baseApi}/invoice/invoices/?limit=500`, { headers })
+      .get(`${baseApi}/invoice/invoices/?limit=2000`, { headers })
       .then((res) => {
         if (!isMounted) return;
         const raw = Array.isArray(res.data) ? res.data : res.data?.results || [];
@@ -282,9 +310,9 @@ export default function AddBillOfSupplyModal({
       try {
         let res = null;
         try {
-          res = await axios.get(`${baseApi}/lead/amc/contracts/?limit=500`, { headers });
+          res = await axios.get(`${baseApi}/lead/amc/contracts/?limit=2000`, { headers });
         } catch {
-          res = await axios.get(`${baseApi}/amc/contracts/?limit=500`, { headers });
+          res = await axios.get(`${baseApi}/amc/contracts/?limit=2000`, { headers });
         }
         if (!isMounted) return;
         const list = Array.isArray(res?.data) ? res.data : res?.data?.results || [];
@@ -299,18 +327,27 @@ export default function AddBillOfSupplyModal({
 
     // Fetch Projects
     axios
-      .get(`${baseApi}/lead/projects/?limit=500`, { headers })
-      .catch(() => axios.get(`${baseApi}/projects/?limit=500`, { headers }))
+      .get(`${baseApi}/lead/projects/?limit=2000`, { headers })
+      .catch(() => axios.get(`${baseApi}/projects/?limit=2000`, { headers }))
       .then((res) => {
         if (!isMounted) return;
         setProjectsList(Array.isArray(res.data) ? res.data : res.data?.results || []);
       })
       .catch((e) => console.warn("Failed to fetch projects:", e));
 
+    // Fetch Customers
+    axios
+      .get(`${baseApi}/lead/customer/?limit=5000`, { headers })
+      .then((res) => {
+        if (!isMounted) return;
+        setCustomersList(Array.isArray(res.data) ? res.data : res.data?.results || []);
+      })
+      .catch((e) => console.warn("Failed to fetch customers:", e));
+
     // Fetch Services (single services & scheduled/breakdown visits)
     Promise.allSettled([
-      axios.get(`${baseApi}/amc/services/?limit=500`, { headers }),
-      axios.get(`${baseApi}/amc/visits/?limit=500`, { headers }),
+      axios.get(`${baseApi}/amc/services/?limit=2000`, { headers }),
+      axios.get(`${baseApi}/amc/visits/?limit=2000`, { headers }),
     ]).then(([srvRes, visRes]) => {
       if (!isMounted) return;
       const singleList =
@@ -717,6 +754,22 @@ export default function AddBillOfSupplyModal({
   };
 
   // Handler: Bank Selection
+  const handleDirectCustomerSelect = (cId) => {
+    setSelectedCustomerId(cId);
+    if (!cId) return;
+    const cust = customersList.find((c) => String(c.id) === String(cId));
+    if (!cust) return;
+    setBillToCompanyName(cust.company_name || cust.name || "");
+    setBillToContactPerson(cust.contact_person || cust.name || "");
+    setBillToContact(cust.phone_number || cust.mobile_number || cust.contact_number || cust.phone || "");
+    setBillToEmail(cust.email || cust.email_address || "");
+    setBillToState(cust.state || "Maharashtra");
+    setBillToCity(cust.city || "Pune");
+    setBillToAddress(cust.billing_address || cust.address || "");
+    setBillToGstin(cust.gst_number || cust.gstin || "");
+    setBillToPan(cust.pan_number || "");
+  };
+
   const handleBankChange = (bId) => {
     setSelectedBillingDetailId(bId);
     if (!bId) return;
@@ -1053,20 +1106,16 @@ export default function AddBillOfSupplyModal({
                   <label className="block text-xs font-semibold text-slate-600">
                     Link to Created Invoice (Optional)
                   </label>
-                  <select
+                  <SearchableSelect
+                    inputId="bos-linked-invoice-select"
+                    items={invoicesList}
                     value={linkedInvoiceId}
-                    onChange={(e) => handleLinkedInvoiceSelect(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                  >
-                    <option value="">-- No Linked Invoice (Standalone Bill) --</option>
-                    {invoicesList.map((inv) => (
-                      <option key={inv.id} value={inv.id}>
-                        #{inv.invoice_number} • {inv.bill_to_name} (₹
-                        {parseFloat(inv.grand_total || 0).toLocaleString("en-IN")}) •{" "}
-                        {inv.invoice_date}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={handleLinkedInvoiceSelect}
+                    getOptionLabel={getBosInvoiceLabel}
+                    placeholder="Search invoice # or customer (Optional)..."
+                    noOptionsText="No matching invoices found"
+                    accent="sky"
+                  />
                   <span className="text-[11px] text-slate-400 block">
                     Choose from existing created invoices to link reference &amp; customer details
                   </span>
@@ -1078,26 +1127,16 @@ export default function AddBillOfSupplyModal({
                     <label className="block text-xs font-semibold text-slate-600">
                       Select AMC Contract
                     </label>
-                    <select
+                    <SearchableSelect
+                      inputId="bos-amc-select"
+                      items={amcList}
                       value={selectedAmcId}
-                      onChange={(e) => handleAmcSelect(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                    >
-                      <option value="">-- Select AMC Contract ({amcList.length} available) --</option>
-                      {amcList.map((amc) => {
-                        const cName = amc.customer_name || amc.customer?.name || "Customer";
-                        const prod = amc.product || "Water Purifier";
-                        const vCount = amc.no_of_visits || 4;
-                        const cycCount = Array.isArray(amc.cycles) ? amc.cycles.length : 0;
-                        const hasRen = cycCount > 1 || (amc.cycles && amc.cycles.some((c) => c.cycle_number > 1));
-                        return (
-                          <option key={amc.id} value={amc.id}>
-                            {amc.contract_id || `AMC-${amc.id}`} • {cName} • {prod} ({vCount} Visits){" "}
-                            {hasRen ? `[🔄 Renewals: ${cycCount} Terms]` : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
+                      onChange={handleAmcSelect}
+                      getOptionLabel={getBosAmcLabel}
+                      placeholder={`Search AMC Contract (${amcList.length} available)...`}
+                      noOptionsText="No matching AMC contracts found"
+                      accent="sky"
+                    />
                     <span className="text-[11px] text-slate-400 block">
                       Auto-populates customer billing/shipping details &amp; AMC pricing
                     </span>
@@ -1109,28 +1148,16 @@ export default function AddBillOfSupplyModal({
                     <label className="block text-xs font-semibold text-slate-600">
                       Select Project
                     </label>
-                    <select
+                    <SearchableSelect
+                      inputId="bos-project-select"
+                      items={projectsList}
                       value={selectedProjectId}
-                      onChange={(e) => handleProjectSelect(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                    >
-                      <option value="">-- Select Project ({projectsList.length} available) --</option>
-                      {projectsList.map((p) => {
-                        const cName = p.customer_name || p.customer_details?.name || p.customer?.name || "Customer";
-                        const rawProd = p.product;
-                        const prodLabel = Array.isArray(rawProd)
-                          ? rawProd.map((x) => (typeof x === "string" ? x : x?.product_name || x?.name)).filter(Boolean).join(", ")
-                          : typeof rawProd === "string"
-                          ? rawProd.replace(/[\[\]'"]/g, "").trim()
-                          : p.title || p.name || "";
-                        return (
-                          <option key={p.id} value={p.id}>
-                            {p.project_code || `PROJ-${p.id}`} • {cName}
-                            {prodLabel ? ` • ${prodLabel}` : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
+                      onChange={handleProjectSelect}
+                      getOptionLabel={getBosProjectLabel}
+                      placeholder={`Search Project (${projectsList.length} available)...`}
+                      noOptionsText="No matching projects found"
+                      accent="sky"
+                    />
                     <span className="text-[11px] text-slate-400 block">
                       Auto-populates customer details, project code &amp; project value
                     </span>
@@ -1142,19 +1169,16 @@ export default function AddBillOfSupplyModal({
                     <label className="block text-xs font-semibold text-slate-600">
                       Select Normal Service / Visit
                     </label>
-                    <select
+                    <SearchableSelect
+                      inputId="bos-service-select"
+                      items={servicesList}
                       value={selectedServiceId}
-                      onChange={(e) => handleServiceSelect(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                    >
-                      <option value="">-- Select Service ({servicesList.length} available) --</option>
-                      {servicesList.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.display_label ||
-                            `${s.service_number || `SRV-${s.id}`} • ${s.customer_name || "Customer"}`}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={handleServiceSelect}
+                      getOptionLabel={getBosServiceLabel}
+                      placeholder={`Search Service (${servicesList.length} available)...`}
+                      noOptionsText="No matching services found"
+                      accent="sky"
+                    />
                     <span className="text-[11px] text-slate-400 block">
                       Auto-populates customer details, service reference &amp; service charge
                     </span>
@@ -1162,11 +1186,22 @@ export default function AddBillOfSupplyModal({
                 )}
 
                 {billType === "DIRECT" && (
-                  <div className="space-y-1 flex flex-col justify-center">
-                    <div className="px-3 py-2.5 rounded-lg bg-white border border-slate-200/80 text-xs text-slate-600">
-                      <span className="font-semibold text-slate-800">Direct Non-GST Bill:</span> Enter
-                      customer billing/shipping details and service/product line items manually below.
-                    </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Select Existing Customer (Optional)
+                    </label>
+                    <SearchableCustomerSelect
+                      inputId="bos-direct-customer-select"
+                      customers={customersList}
+                      value={selectedCustomerId}
+                      onChange={handleDirectCustomerSelect}
+                      formatLabel={getBosCustomerLabel}
+                      placeholder={`Type to search customer (${customersList.length} available)...`}
+                      accent="sky"
+                    />
+                    <span className="text-[11px] text-slate-400 block">
+                      Optional: auto-fill Bill To party details or enter manually below
+                    </span>
                   </div>
                 )}
 

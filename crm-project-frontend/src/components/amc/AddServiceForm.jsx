@@ -4,7 +4,11 @@ import { MapPin, ExternalLink } from "lucide-react";
 import Select from "react-select";
 import Swal from "sweetalert2";
 import LocationPickerModal from "../common/LocationPickerModal";
+import SearchableCustomerSelect from "../common/SearchableCustomerSelect";
 import { isServiceDue, formatDisplayDate } from "../../utils/serviceDateUtils";
+
+const formatServiceCustomerLabel = (c) =>
+  `${c.company_name || c.name || "Customer"}${c.city ? ` (${c.city})` : ""}`;
 
 export default function AddServiceForm({
   open,
@@ -61,7 +65,7 @@ export default function AddServiceForm({
 
     setLoadingOptions(true);
     Promise.all([
-      fetch(`${BASE_API}/lead/customer/?limit=1000`, { headers }).then((r) => (r.ok ? r.json() : [])),
+      fetch(`${BASE_API}/lead/customer/?limit=5000`, { headers }).then((r) => (r.ok ? r.json() : [])),
       fetch(`${BASE_API}/auth/staff/?limit=1000`, { headers }).then((r) => (r.ok ? r.json() : [])),
       fetch(`${BASE_API}/lead/projects/?limit=1000`, { headers }).then((r) => (r.ok ? r.json() : [])),
     ])
@@ -190,27 +194,12 @@ export default function AddServiceForm({
     }
   }, [open, service, initialCustomer, initialProject]);
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
+  const handleCustomerSelect = (value, customerObj) => {
     setFormData((prev) => {
-      const updated = { ...prev, [name]: value };
-
-      // When project changes, auto-populate equipment and serial number
-      if (name === "project" && value) {
-        const projObj = projectsList.find((p) => String(p.id) === String(value));
-        if (projObj) {
-          if (!prev.equipment) {
-            updated.equipment = projObj.project_name || projObj.product || "";
-          }
-          if (!prev.serial_number) {
-            updated.serial_number = projObj.project_code || `RO-PN-${projObj.id}`;
-          }
-        }
-      }
-
-      // When customer changes, auto-populate address, contact person, and phone
-      if (name === "customer" && value) {
-        const custObj = customers.find((c) => String(c.id) === String(value));
+      const updated = { ...prev, customer: value };
+      if (value) {
+        const custObj =
+          customerObj || customers.find((c) => String(c.id) === String(value));
         if (custObj) {
           const addr = [
             custObj.address,
@@ -230,6 +219,27 @@ export default function AddServiceForm({
           }
           if (!prev.service_address) {
             updated.service_address = addr;
+          }
+        }
+      }
+      return updated;
+    });
+  };
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => {
+      const updated = { ...prev, [name]: value };
+
+      // When project changes, auto-populate equipment and serial number
+      if (name === "project" && value) {
+        const projObj = projectsList.find((p) => String(p.id) === String(value));
+        if (projObj) {
+          if (!prev.equipment) {
+            updated.equipment = projObj.project_name || projObj.product || "";
+          }
+          if (!prev.serial_number) {
+            updated.serial_number = projObj.project_code || `RO-PN-${projObj.id}`;
           }
         }
       }
@@ -425,20 +435,15 @@ export default function AddServiceForm({
                 <label className="block text-xs font-semibold text-slate-600">
                   Customer *
                 </label>
-                <select
-                  name="customer"
+                <SearchableCustomerSelect
+                  inputId="service-customer-select"
+                  customers={customers}
                   value={formData.customer}
-                  onChange={handleChange}
-                  required
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-blue-500 bg-white h-[38px] cursor-pointer"
-                >
-                  <option value="">Select Customer</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.company_name || c.name} {c.city ? `(${c.city})` : ""}
-                    </option>
-                  ))}
-                </select>
+                  onChange={handleCustomerSelect}
+                  loading={loadingOptions}
+                  fallbackCustomer={initialCustomer || service?.customer_details}
+                  formatLabel={formatServiceCustomerLabel}
+                />
               </div>
 
               {/* Linked Project / Equipment */}

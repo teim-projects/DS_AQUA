@@ -5,6 +5,7 @@ import { RxCross2 } from "react-icons/rx";
 import { MapPin, ExternalLink } from "lucide-react";
 import { useUserRole } from "../../hooks/useAuth";
 import LocationPickerModal from "../common/LocationPickerModal";
+import SearchableCustomerSelect from "../common/SearchableCustomerSelect";
 
 export default function AddAMCContractForm({
   open,
@@ -78,6 +79,7 @@ export default function AddAMCContractForm({
 
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [customers, setCustomers] = useState([]);
+  const [loadingCustomers, setLoadingCustomers] = useState(false);
   const [products, setProducts] = useState([]);
   const [staffOptions, setStaffOptions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -91,13 +93,15 @@ export default function AddAMCContractForm({
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
 
-    fetch(`${CUSTOMER_API_URL}?limit=1000`, { headers })
+    setLoadingCustomers(true);
+    fetch(`${CUSTOMER_API_URL}?limit=5000`, { headers })
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         const list = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : [];
         setCustomers(list);
       })
-      .catch(() => setCustomers([]));
+      .catch(() => setCustomers([]))
+      .finally(() => setLoadingCustomers(false));
 
     fetch(`${PRODUCT_API_URL}?limit=1000`, { headers })
       .then((res) => (res.ok ? res.json() : []))
@@ -242,39 +246,44 @@ export default function AddAMCContractForm({
     }
   }, [open, amcContract, initialProject, initialCustomer, isAdmin, userInfo, products]);
 
+  const handleCustomerSelect = (value, customerObj) => {
+    if (!value) {
+      setFormData((prev) => ({ ...prev, customer: "" }));
+      return;
+    }
+    const foundCust =
+      customerObj || customers.find((c) => String(c.id) === String(value));
+    if (foundCust) {
+      setFormData((prev) => ({
+        ...prev,
+        customer: value,
+        support_coordinator:
+          prev.support_coordinator ||
+          foundCust.sales_executive ||
+          foundCust.sales_executive_details?.id ||
+          "",
+        annual_value:
+          prev.annual_value !== "0"
+            ? prev.annual_value
+            : foundCust.project_value
+            ? String(foundCust.project_value)
+            : "0",
+        start_date: prev.start_date || foundCust.amc_start_date || "",
+        end_date: prev.end_date || foundCust.amc_end_date || "",
+        site_address:
+          prev.site_address ||
+          [foundCust.billing_address, foundCust.city, foundCust.state]
+            .filter(Boolean)
+            .join(", ") ||
+          "",
+      }));
+      return;
+    }
+    setFormData((prev) => ({ ...prev, customer: value }));
+  };
+
   const handleChange = (e) => {
     const { name, value } = e.target;
-
-    if (name === "customer" && value) {
-      const foundCust = customers.find((c) => String(c.id) === String(value));
-      if (foundCust) {
-        setFormData((prev) => ({
-          ...prev,
-          customer: value,
-          support_coordinator:
-            prev.support_coordinator ||
-            foundCust.sales_executive ||
-            foundCust.sales_executive_details?.id ||
-            "",
-          annual_value:
-            prev.annual_value !== "0"
-              ? prev.annual_value
-              : foundCust.project_value
-              ? String(foundCust.project_value)
-              : "0",
-          start_date: prev.start_date || foundCust.amc_start_date || "",
-          end_date: prev.end_date || foundCust.amc_end_date || "",
-          site_address:
-            prev.site_address ||
-            [foundCust.billing_address, foundCust.city, foundCust.state]
-              .filter(Boolean)
-              .join(", ") ||
-            "",
-        }));
-        return;
-      }
-    }
-
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
@@ -477,20 +486,18 @@ export default function AddAMCContractForm({
                 <label className="block text-xs font-semibold text-slate-600">
                   Customer <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  name="customer"
+                <SearchableCustomerSelect
+                  inputId="amc-customer-select"
+                  customers={customers}
                   value={formData.customer}
-                  onChange={handleChange}
-                  required
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-blue-500 bg-white h-[38px] cursor-pointer"
-                >
-                  <option value="">Select Customer</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.company_name || c.name} ({c.customer_code || `#${c.id}`})
-                    </option>
-                  ))}
-                </select>
+                  onChange={handleCustomerSelect}
+                  loading={loadingCustomers}
+                  fallbackCustomer={
+                    initialCustomer ||
+                    initialProject?.customer_details ||
+                    amcContract?.customer_details
+                  }
+                />
               </div>
 
               {/* Product */}

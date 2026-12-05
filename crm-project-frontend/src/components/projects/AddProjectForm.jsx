@@ -3,6 +3,7 @@ import Swal from "sweetalert2";
 import Select from "react-select";
 import { MdClose } from "react-icons/md";
 import { useUserRole } from "../../hooks/useAuth";
+import SearchableCustomerSelect from "../common/SearchableCustomerSelect";
 
 export default function AddProjectForm({
   open,
@@ -64,6 +65,7 @@ export default function AddProjectForm({
 
   const [selectedProduct, setSelectedProduct] = useState("");
   const [customers, setCustomers] = useState([]);
+  const [loadingCustomers, setLoadingCustomers] = useState(false);
   const [products, setProducts] = useState([]);
   const [staffOptions, setStaffOptions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -77,13 +79,15 @@ export default function AddProjectForm({
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
 
-    fetch(`${CUSTOMER_API_URL}?limit=1000`, { headers })
+    setLoadingCustomers(true);
+    fetch(`${CUSTOMER_API_URL}?limit=5000`, { headers })
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         const list = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : [];
         setCustomers(list);
       })
-      .catch(() => setCustomers([]));
+      .catch(() => setCustomers([]))
+      .finally(() => setLoadingCustomers(false));
 
     fetch(`${PRODUCT_API_URL}?limit=1000`, { headers })
       .then((res) => (res.ok ? res.json() : []))
@@ -180,29 +184,33 @@ export default function AddProjectForm({
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-
-    // If customer dropdown is changed manually, auto-populate matching customer data
-    if (name === "customer" && value) {
-      const foundCustomer = customers.find((c) => String(c.id) === String(value));
-      if (foundCustomer) {
-        setFormData((prev) => ({
-          ...prev,
-          customer: value,
-          project_executive: prev.project_executive || foundCustomer.sales_executive || foundCustomer.sales_executive_details?.id || "",
-          project_value: prev.project_value || (foundCustomer.project_value ? String(foundCustomer.project_value) : ""),
-          project_scope_requirements: prev.project_scope_requirements || foundCustomer.remarks || foundCustomer.requirement_details || "",
-        }));
-        if (!selectedProduct && (foundCustomer.product_purchased || foundCustomer.product_purchased_list)) {
-          const prods = foundCustomer.product_purchased || foundCustomer.product_purchased_list;
-          const firstItem = Array.isArray(prods) ? prods[0] : prods;
-          const firstProd = typeof firstItem === "object" && firstItem !== null ? (firstItem.product || firstItem.name || "") : String(firstItem || "");
-          setSelectedProduct(firstProd);
-        }
-        return;
-      }
-    }
-
     setFormData((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const handleCustomerSelect = (value, customerObj) => {
+    if (!value) {
+      setFormData((prev) => ({ ...prev, customer: "" }));
+      return;
+    }
+    const foundCustomer =
+      customerObj || customers.find((c) => String(c.id) === String(value));
+    if (foundCustomer) {
+      setFormData((prev) => ({
+        ...prev,
+        customer: value,
+        project_executive: prev.project_executive || foundCustomer.sales_executive || foundCustomer.sales_executive_details?.id || "",
+        project_value: prev.project_value || (foundCustomer.project_value ? String(foundCustomer.project_value) : ""),
+        project_scope_requirements: prev.project_scope_requirements || foundCustomer.remarks || foundCustomer.requirement_details || "",
+      }));
+      if (!selectedProduct && (foundCustomer.product_purchased || foundCustomer.product_purchased_list)) {
+        const prods = foundCustomer.product_purchased || foundCustomer.product_purchased_list;
+        const firstItem = Array.isArray(prods) ? prods[0] : prods;
+        const firstProd = typeof firstItem === "object" && firstItem !== null ? (firstItem.product || firstItem.name || "") : String(firstItem || "");
+        setSelectedProduct(firstProd);
+      }
+      return;
+    }
+    setFormData((prev) => ({ ...prev, customer: value }));
   };
 
   const productSelectOptions = useMemo(
@@ -320,21 +328,15 @@ export default function AddProjectForm({
               <label className="block text-xs font-semibold text-slate-600">
                 Customer <span className="text-rose-500">*</span>
               </label>
-              <select
-                name="customer"
+              <SearchableCustomerSelect
+                inputId="project-customer-select"
+                customers={customers}
                 value={formData.customer}
-                onChange={handleChange}
+                onChange={handleCustomerSelect}
+                loading={loadingCustomers}
                 disabled={!!initialCustomer}
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white h-[38px]"
-                required
-              >
-                <option value="">Select Customer</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.company_name || c.name} ({c.customer_code || `#${c.id}`})
-                  </option>
-                ))}
-              </select>
+                fallbackCustomer={initialCustomer || project?.customer_details}
+              />
             </div>
 
             <div className="space-y-1">

@@ -29,6 +29,25 @@ import {
 import Swal from "sweetalert2";
 import { getBaseApiUrl } from "../../utils/apiConfig";
 import QuotationTermsSelector from "../terms_conditions/QuotationTermsSelector";
+import SearchableSelect from "../common/SearchableSelect";
+import SearchableCustomerSelect from "../common/SearchableCustomerSelect";
+
+const getInvoiceProjectLabel = (p) => {
+  const custName = p.customer_details?.name || p.customer_details?.company_name || p.customer_name || "Customer";
+  const prod = Array.isArray(p.product) ? p.product.join(", ") : p.product || "Water Plant";
+  return `${p.project_code || `PRJ-${p.id}`} • ${custName} — ${prod} (₹${parseFloat(p.project_value || 0).toLocaleString()})`;
+};
+const getInvoiceAmcLabel = (c) => {
+  const custName = c.customer_details?.name || c.customer_details?.company_name || c.customer_name || "Customer";
+  const prod = c.product || "Water Purifier";
+  const cycCount = Array.isArray(c.cycles) ? c.cycles.length : 0;
+  const hasRen = cycCount > 1 || (c.cycles && c.cycles.some((cyc) => cyc.cycle_number > 1));
+  return `${c.contract_id || `AMC-${c.id}`} • ${custName} — ${prod} (₹${parseFloat(c.annual_value || 0).toLocaleString()})${hasRen ? ` [Renewals: ${cycCount} Terms]` : ""}`;
+};
+const getInvoiceServiceLabel = (s) =>
+  s.display_label || `${s.service_number || s.visit_number || `SRV-${s.id}`} • ${s.customer_details?.name || "Customer"}`;
+const getInvoiceCustomerLabel = (c) =>
+  `${c.customer_code ? `${c.customer_code} • ` : ""}${c.name || c.company_name} (${c.city || "India"})`;
 
 // Live Indian Currency Number to Words Converter
 function numberToIndianWords(amount) {
@@ -319,7 +338,7 @@ export default function AddInvoiceModal({
     }
 
     // 2. Projects
-    api.get("lead/projects/?limit=1000")
+    api.get("lead/projects/?limit=2000")
       .then((res) => {
         if (!isMounted) return;
         const list = Array.isArray(res.data) ? res.data : res.data?.results || [];
@@ -328,14 +347,14 @@ export default function AddInvoiceModal({
       .catch((e) => console.warn("Projects fetch error:", e));
 
     // 3. AMC Contracts (with cycles & renewal details)
-    api.get("lead/amc/contracts/?limit=1000")
+    api.get("lead/amc/contracts/?limit=2000")
       .then((res) => {
         if (!isMounted) return;
         const list = Array.isArray(res.data) ? res.data : res.data?.results || [];
         setAmcList(list);
       })
       .catch(() => {
-        api.get("amc/contracts/?limit=1000")
+        api.get("amc/contracts/?limit=2000")
           .then((r2) => {
             if (!isMounted) return;
             const l2 = Array.isArray(r2.data) ? r2.data : r2.data?.results || [];
@@ -346,8 +365,8 @@ export default function AddInvoiceModal({
 
     // 4. Services (single services & scheduled/breakdown visits)
     Promise.allSettled([
-      api.get("amc/services/?limit=1000"),
-      api.get("amc/visits/?limit=1000"),
+      api.get("amc/services/?limit=2000"),
+      api.get("amc/visits/?limit=2000"),
     ]).then(([srvRes, visRes]) => {
       if (!isMounted) return;
       const singleList =
@@ -375,7 +394,7 @@ export default function AddInvoiceModal({
     });
 
     // 5. Customers
-    api.get("lead/customer/?limit=1000")
+    api.get("lead/customer/?limit=5000")
       .then((res) => {
         if (!isMounted) return;
         const list = Array.isArray(res.data) ? res.data : res.data?.results || [];
@@ -1426,22 +1445,16 @@ export default function AddInvoiceModal({
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Select Project <span className="text-red-500">*</span>
                     </label>
-                    <select
+                    <SearchableSelect
+                      inputId="invoice-project-select"
+                      items={projectsList}
                       value={selectedProjectId}
-                      onChange={(e) => handleProjectSelect(e.target.value)}
-                      className="w-full text-xs font-medium border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-hidden focus:ring-1 focus:ring-sky-500"
-                    >
-                      <option value="">-- Choose Project ({projectsList.length} available) --</option>
-                      {projectsList.map((p) => {
-                        const custName = p.customer_details?.name || p.customer_details?.company_name || p.customer_name || "Customer";
-                        const prod = Array.isArray(p.product) ? p.product.join(", ") : p.product || "Water Plant";
-                        return (
-                          <option key={p.id} value={p.id}>
-                            {p.project_code || `PRJ-${p.id}`} • {custName} — {prod} (₹{parseFloat(p.project_value || 0).toLocaleString()})
-                          </option>
-                        );
-                      })}
-                    </select>
+                      onChange={handleProjectSelect}
+                      getOptionLabel={getInvoiceProjectLabel}
+                      placeholder={`Search Project (${projectsList.length} available)...`}
+                      noOptionsText="No matching projects found"
+                      accent="sky"
+                    />
 
                     {/* Active Project Details Card */}
                     {activeProjectInfo && (
@@ -1473,25 +1486,16 @@ export default function AddInvoiceModal({
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Select AMC Contract <span className="text-red-500">*</span>
                       </label>
-                      <select
+                      <SearchableSelect
+                        inputId="invoice-amc-select"
+                        items={amcList}
                         value={selectedAmcId}
-                        onChange={(e) => handleAmcContractSelect(e.target.value)}
-                        className="w-full text-xs font-medium border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-hidden focus:ring-1 focus:ring-sky-500"
-                      >
-                        <option value="">-- Choose AMC Contract ({amcList.length} available) --</option>
-                        {amcList.map((c) => {
-                          const custName = c.customer_details?.name || c.customer_details?.company_name || c.customer_name || "Customer";
-                          const prod = c.product || "Water Purifier";
-                          const cycCount = Array.isArray(c.cycles) ? c.cycles.length : 0;
-                          const hasRen = cycCount > 1 || (c.cycles && c.cycles.some((cyc) => cyc.cycle_number > 1));
-                          return (
-                            <option key={c.id} value={c.id}>
-                              {c.contract_id || `AMC-${c.id}`} • {custName} — {prod} (₹{parseFloat(c.annual_value || 0).toLocaleString()}){" "}
-                              {hasRen ? `[🔄 Renewals: ${cycCount} Terms]` : ""}
-                            </option>
-                          );
-                        })}
-                      </select>
+                        onChange={handleAmcContractSelect}
+                        getOptionLabel={getInvoiceAmcLabel}
+                        placeholder={`Search AMC Contract (${amcList.length} available)...`}
+                        noOptionsText="No matching AMC contracts found"
+                        accent="sky"
+                      />
                     </div>
 
                     {/* RENEWAL CYCLE SELECTOR - Appears when selected AMC has renewals */}
@@ -1571,18 +1575,16 @@ export default function AddInvoiceModal({
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Select Service Record / Visit <span className="text-red-500">*</span>
                     </label>
-                    <select
+                    <SearchableSelect
+                      inputId="invoice-service-select"
+                      items={servicesList}
                       value={selectedServiceId}
-                      onChange={(e) => handleServiceSelect(e.target.value)}
-                      className="w-full text-xs font-medium border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-hidden focus:ring-1 focus:ring-sky-500"
-                    >
-                      <option value="">-- Choose Service / Visit ({servicesList.length} available) --</option>
-                      {servicesList.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.display_label || `${s.service_number || s.visit_number || `SRV-${s.id}`} • ${s.customer_details?.name || 'Customer'}`}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={handleServiceSelect}
+                      getOptionLabel={getInvoiceServiceLabel}
+                      placeholder={`Search Service / Visit (${servicesList.length} available)...`}
+                      noOptionsText="No matching services found"
+                      accent="sky"
+                    />
 
                     {/* Active Service Job Details Card */}
                     {activeServiceInfo && (
@@ -1613,18 +1615,15 @@ export default function AddInvoiceModal({
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Select Existing Customer (Optional)
                     </label>
-                    <select
+                    <SearchableCustomerSelect
+                      inputId="invoice-customer-select"
+                      customers={customersList}
                       value={selectedCustomerId}
-                      onChange={(e) => handleCustomerSelect(e.target.value)}
-                      className="w-full text-xs font-medium border border-slate-200 rounded-lg px-3 py-2 bg-white focus:outline-hidden focus:ring-1 focus:ring-sky-500"
-                    >
-                      <option value="">-- Choose Customer ({customersList.length} available) --</option>
-                      {customersList.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.customer_code ? `${c.customer_code} • ` : ""}{c.name || c.company_name} ({c.city || "India"})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={handleCustomerSelect}
+                      formatLabel={getInvoiceCustomerLabel}
+                      placeholder={`Type to search customer (${customersList.length} available)...`}
+                      accent="sky"
+                    />
                   </div>
                 )}
               </div>

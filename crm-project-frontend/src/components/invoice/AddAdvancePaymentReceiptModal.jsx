@@ -15,6 +15,27 @@ import {
 import { Briefcase, ShieldAlert, Wrench, UserCheck, DollarSign, CreditCard } from "lucide-react";
 import { getBaseApiUrl } from "../../utils/apiConfig";
 import QuotationTermsSelector from "../terms_conditions/QuotationTermsSelector";
+import SearchableSelect from "../common/SearchableSelect";
+import SearchableCustomerSelect from "../common/SearchableCustomerSelect";
+
+const getReceiptProjectLabel = (p) => {
+  const cName = p.customer_name || p.customer_details?.company_name || "Client";
+  return `${p.project_code || `PRJ-${p.id}`} • ${cName} • ₹${parseFloat(p.project_value || 0).toLocaleString()}`;
+};
+const getReceiptAmcLabel = (a) => {
+  const cName = a.customer_name || a.customer_details?.company_name || "Client";
+  const cId = a.contract_id || a.contract_number || `AMC-${a.id}`;
+  const cycCount = Array.isArray(a.cycles) ? a.cycles.length : 0;
+  const hasRen = cycCount > 1 || (a.cycles && a.cycles.some((c) => c.cycle_number > 1));
+  return `${cId} • ${cName} • ₹${parseFloat(a.contract_value || a.annual_value || 0).toLocaleString()}${hasRen ? ` [Renewals: ${cycCount} Terms]` : ""}`;
+};
+const getReceiptServiceLabel = (s) => {
+  const cName = s.customer_name || s.customer_details?.company_name || "Client";
+  const srvNum = s.service_id || s.visit_number || `SRV-${s.id}`;
+  return `${srvNum} • ${cName} • ${s.service_type || "Service"}`;
+};
+const getReceiptCustomerLabel = (c) =>
+  `${c.company_name || c.name} • ${c.mobile_number || c.phone || "No phone"}`;
 
 // Standard Indian Currency Words converter
 function numberToIndianWords(num) {
@@ -188,8 +209,8 @@ export default function AddAdvancePaymentReceiptModal({
 
     // Fetch Projects
     axios
-      .get(`${baseApi}/lead/projects/?limit=500`, { headers })
-      .catch(() => axios.get(`${baseApi}/projects/?limit=500`, { headers }))
+      .get(`${baseApi}/lead/projects/?limit=2000`, { headers })
+      .catch(() => axios.get(`${baseApi}/projects/?limit=2000`, { headers }))
       .then((res) => {
         if (!isMounted) return;
         setProjectsList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -198,8 +219,8 @@ export default function AddAdvancePaymentReceiptModal({
 
     // Fetch AMC Contracts
     axios
-      .get(`${baseApi}/lead/amc/contracts/?limit=500`, { headers })
-      .catch(() => axios.get(`${baseApi}/amc/contracts/?limit=500`, { headers }))
+      .get(`${baseApi}/lead/amc/contracts/?limit=2000`, { headers })
+      .catch(() => axios.get(`${baseApi}/amc/contracts/?limit=2000`, { headers }))
       .then((res) => {
         if (!isMounted) return;
         setAmcList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -208,8 +229,8 @@ export default function AddAdvancePaymentReceiptModal({
 
     // Fetch Services
     axios
-      .get(`${baseApi}/lead/amc/services/?limit=500`, { headers })
-      .catch(() => axios.get(`${baseApi}/amc/services/?limit=500`, { headers }))
+      .get(`${baseApi}/lead/amc/services/?limit=2000`, { headers })
+      .catch(() => axios.get(`${baseApi}/amc/services/?limit=2000`, { headers }))
       .then((res) => {
         if (!isMounted) return;
         setServicesList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -218,7 +239,7 @@ export default function AddAdvancePaymentReceiptModal({
 
     // Fetch Customers
     axios
-      .get(`${baseApi}/lead/customer/?limit=500`, { headers })
+      .get(`${baseApi}/lead/customer/?limit=5000`, { headers })
       .then((res) => {
         if (!isMounted) return;
         setCustomersList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -679,21 +700,16 @@ export default function AddAdvancePaymentReceiptModal({
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Select Project to Link &amp; Auto-populate:
                   </label>
-                  <select
+                  <SearchableSelect
+                    inputId="receipt-project-select"
+                    items={projectsList}
                     value={selectedProjectId}
-                    onChange={(e) => handleProjectSelect(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                  >
-                    <option value="">-- Choose Project ({projectsList.length} available) --</option>
-                    {projectsList.map((p) => {
-                      const cName = p.customer_name || p.customer_details?.company_name || "Client";
-                      return (
-                        <option key={p.id} value={p.id}>
-                          {p.project_code || `PRJ-${p.id}`} • {cName} • ₹{parseFloat(p.project_value || 0).toLocaleString()}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    onChange={handleProjectSelect}
+                    getOptionLabel={getReceiptProjectLabel}
+                    placeholder={`Search Project (${projectsList.length} available)...`}
+                    noOptionsText="No matching projects found"
+                    accent="sky"
+                  />
                 </div>
               )}
 
@@ -703,25 +719,16 @@ export default function AddAdvancePaymentReceiptModal({
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
                       Select AMC Contract to Link &amp; Auto-populate:
                     </label>
-                    <select
+                    <SearchableSelect
+                      inputId="receipt-amc-select"
+                      items={amcList}
                       value={selectedAmcId}
-                      onChange={(e) => handleAmcSelect(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                    >
-                      <option value="">-- Choose AMC Contract ({amcList.length} available) --</option>
-                      {amcList.map((a) => {
-                        const cName = a.customer_name || a.customer_details?.company_name || "Client";
-                        const cId = a.contract_id || a.contract_number || `AMC-${a.id}`;
-                        const cycCount = Array.isArray(a.cycles) ? a.cycles.length : 0;
-                        const hasRen = cycCount > 1 || (a.cycles && a.cycles.some((c) => c.cycle_number > 1));
-                        return (
-                          <option key={a.id} value={a.id}>
-                            {cId} • {cName} • ₹{parseFloat(a.contract_value || a.annual_value || 0).toLocaleString()}{" "}
-                            {hasRen ? `[🔄 Renewals: ${cycCount} Terms]` : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
+                      onChange={handleAmcSelect}
+                      getOptionLabel={getReceiptAmcLabel}
+                      placeholder={`Search AMC Contract (${amcList.length} available)...`}
+                      noOptionsText="No matching AMC contracts found"
+                      accent="sky"
+                    />
                   </div>
 
                   {/* RENEWAL CYCLE SELECTOR - Appears when selected AMC has renewals / multiple cycles */}
@@ -788,22 +795,16 @@ export default function AddAdvancePaymentReceiptModal({
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Select Service Job to Link &amp; Auto-populate:
                   </label>
-                  <select
+                  <SearchableSelect
+                    inputId="receipt-service-select"
+                    items={servicesList}
                     value={selectedServiceId}
-                    onChange={(e) => handleServiceSelect(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                  >
-                    <option value="">-- Choose Service Job ({servicesList.length} available) --</option>
-                    {servicesList.map((s) => {
-                      const cName = s.customer_name || s.customer_details?.company_name || "Client";
-                      const srvNum = s.service_id || s.visit_number || `SRV-${s.id}`;
-                      return (
-                        <option key={s.id} value={s.id}>
-                          {srvNum} • {cName} • {s.service_type || "Service"}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    onChange={handleServiceSelect}
+                    getOptionLabel={getReceiptServiceLabel}
+                    placeholder={`Search Service Job (${servicesList.length} available)...`}
+                    noOptionsText="No matching service jobs found"
+                    accent="sky"
+                  />
                 </div>
               )}
 
@@ -812,18 +813,15 @@ export default function AddAdvancePaymentReceiptModal({
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Select Existing Customer (Optional):
                   </label>
-                  <select
+                  <SearchableCustomerSelect
+                    inputId="receipt-customer-select"
+                    customers={customersList}
                     value={customerId || ""}
-                    onChange={(e) => handleDirectCustomerSelect(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-sky-500 bg-white"
-                  >
-                    <option value="">-- Choose Customer ({customersList.length} available) --</option>
-                    {customersList.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.company_name || c.name} • {c.mobile_number || c.phone || "No phone"}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={handleDirectCustomerSelect}
+                    formatLabel={getReceiptCustomerLabel}
+                    placeholder={`Type to search customer (${customersList.length} available)...`}
+                    accent="sky"
+                  />
                 </div>
               )}
             </div>
