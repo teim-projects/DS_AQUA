@@ -393,8 +393,8 @@ export default function AddInvoiceModal({
       setServicesList(combined);
     });
 
-    // 5. Customers
-    api.get("lead/customer/?limit=5000")
+    // 5. Customers (initial lightweight slice; full search handled on demand)
+    api.get("lead/customer/?limit=100")
       .then((res) => {
         if (!isMounted) return;
         const list = Array.isArray(res.data) ? res.data : res.data?.results || [];
@@ -953,11 +953,11 @@ export default function AddInvoiceModal({
   };
 
   // AUTO-POPULATION: Direct Customer Selection
-  const handleCustomerSelect = (custId) => {
+  const handleCustomerSelect = (custId, custObj = null) => {
     setSelectedCustomerId(custId);
     if (!custId) return;
 
-    const cust = customersList.find((c) => String(c.id) === String(custId));
+    const cust = custObj || customersList.find((c) => String(c.id) === String(custId));
     if (!cust) return;
 
     const company = cust.name || cust.company_name || "";

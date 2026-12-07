@@ -74,6 +74,9 @@ class AMCCycleSerializer(serializers.ModelSerializer):
     visits_count = serializers.SerializerMethodField()
 
     def get_visits_count(self, obj):
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'visits' in prefetched:
+            return len(prefetched['visits'])
         return obj.visits.count()
 
     class Meta:
@@ -86,12 +89,66 @@ def _resolve_amc_product_name(val):
         return ""
     val_str = str(val).strip()
     if val_str.isdigit():
+        from api.cache_utils import get_product_name_map_cached
+        prod_map = get_product_name_map_cached(timeout=120)
+        name = prod_map.get(int(val_str))
+        if name:
+            return name
         from product_management.models import Product
         p_obj = Product.objects.filter(id=int(val_str)).first()
         return p_obj.name if p_obj else ""
     if val_str.lower() in ("product", "null", "undefined", "none"):
         return ""
     return val_str
+
+
+def _serialize_advance_receipts(obj):
+    try:
+        receipts = sorted(obj.advance_receipts.all(), key=lambda r: r.id, reverse=True)
+        return [
+            {
+                'id': r.id,
+                'receipt_number': r.receipt_number,
+                'receipt_date': str(r.receipt_date) if r.receipt_date else None,
+                'amount': float(r.amount) if r.amount is not None else 0.0,
+                'payment_mode': r.payment_mode,
+                'payment_mode_display': r.get_payment_mode_display(),
+                'transaction_ref': r.transaction_ref,
+                'status': r.status,
+                'purpose': r.purpose,
+            }
+            for r in receipts
+        ]
+    except Exception:
+        return []
+
+
+def _serialize_issued_inventory(obj):
+    try:
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'issued_inventory' in prefetched:
+            txs = prefetched['issued_inventory']
+        else:
+            txs = obj.issued_inventory.all().select_related('item', 'technician')
+        return [
+            {
+                'id': t.id,
+                'item_id': t.item_id,
+                'item_name': t.item.name,
+                'item_code': t.item.item_code,
+                'capacity': t.item.capacity or '',
+                'unit': t.item.unit,
+                'transaction_type': t.transaction_type,
+                'transaction_type_display': t.get_transaction_type_display(),
+                'quantity': str(t.quantity),
+                'technician_name': (f"{t.technician.first_name} {t.technician.last_name}".strip() or getattr(t.technician, 'email', '')) if t.technician else "",
+                'created_at': t.created_at.isoformat() if t.created_at else None,
+                'notes': t.notes or ''
+            }
+            for t in txs
+        ]
+    except Exception:
+        return []
 
 
 def generate_amc_visits_for_contract(amc, cycle=None, user=None):
@@ -182,24 +239,7 @@ class AMCContractSerializer(serializers.ModelSerializer):
     advance_receipts = serializers.SerializerMethodField()
 
     def get_advance_receipts(self, obj):
-        try:
-            receipts = obj.advance_receipts.all().order_by('-id')
-            return [
-                {
-                    'id': r.id,
-                    'receipt_number': r.receipt_number,
-                    'receipt_date': str(r.receipt_date) if r.receipt_date else None,
-                    'amount': float(r.amount) if r.amount is not None else 0.0,
-                    'payment_mode': r.payment_mode,
-                    'payment_mode_display': r.get_payment_mode_display(),
-                    'transaction_ref': r.transaction_ref,
-                    'status': r.status,
-                    'purpose': r.purpose,
-                }
-                for r in receipts
-            ]
-        except Exception:
-            return []
+        return _serialize_advance_receipts(obj)
 
     class Meta:
         model = AMCContract
@@ -324,47 +364,10 @@ class AMCServiceSerializer(serializers.ModelSerializer):
     advance_receipts = serializers.SerializerMethodField()
 
     def get_advance_receipts(self, obj):
-        try:
-            receipts = obj.advance_receipts.all().order_by('-id')
-            return [
-                {
-                    'id': r.id,
-                    'receipt_number': r.receipt_number,
-                    'receipt_date': str(r.receipt_date) if r.receipt_date else None,
-                    'amount': float(r.amount) if r.amount is not None else 0.0,
-                    'payment_mode': r.payment_mode,
-                    'payment_mode_display': r.get_payment_mode_display(),
-                    'transaction_ref': r.transaction_ref,
-                    'status': r.status,
-                    'purpose': r.purpose,
-                }
-                for r in receipts
-            ]
-        except Exception:
-            return []
+        return _serialize_advance_receipts(obj)
 
     def get_issued_inventory(self, obj):
-        try:
-            txs = obj.issued_inventory.all().select_related('item', 'technician')
-            return [
-                {
-                    'id': t.id,
-                    'item_id': t.item_id,
-                    'item_name': t.item.name,
-                    'item_code': t.item.item_code,
-                    'capacity': t.item.capacity or '',
-                    'unit': t.item.unit,
-                    'transaction_type': t.transaction_type,
-                    'transaction_type_display': t.get_transaction_type_display(),
-                    'quantity': str(t.quantity),
-                    'technician_name': (f"{t.technician.first_name} {t.technician.last_name}".strip() or getattr(t.technician, 'email', '')) if t.technician else "",
-                    'created_at': t.created_at.isoformat() if t.created_at else None,
-                    'notes': t.notes or ''
-                }
-                for t in txs
-            ]
-        except Exception:
-            return []
+        return _serialize_issued_inventory(obj)
 
     class Meta:
         model = AMCService
@@ -411,47 +414,10 @@ class AMCVisitSerializer(serializers.ModelSerializer):
     advance_receipts = serializers.SerializerMethodField()
 
     def get_advance_receipts(self, obj):
-        try:
-            receipts = obj.advance_receipts.all().order_by('-id')
-            return [
-                {
-                    'id': r.id,
-                    'receipt_number': r.receipt_number,
-                    'receipt_date': str(r.receipt_date) if r.receipt_date else None,
-                    'amount': float(r.amount) if r.amount is not None else 0.0,
-                    'payment_mode': r.payment_mode,
-                    'payment_mode_display': r.get_payment_mode_display(),
-                    'transaction_ref': r.transaction_ref,
-                    'status': r.status,
-                    'purpose': r.purpose,
-                }
-                for r in receipts
-            ]
-        except Exception:
-            return []
+        return _serialize_advance_receipts(obj)
 
     def get_issued_inventory(self, obj):
-        try:
-            txs = obj.issued_inventory.all().select_related('item', 'technician')
-            return [
-                {
-                    'id': t.id,
-                    'item_id': t.item_id,
-                    'item_name': t.item.name,
-                    'item_code': t.item.item_code,
-                    'capacity': t.item.capacity or '',
-                    'unit': t.item.unit,
-                    'transaction_type': t.transaction_type,
-                    'transaction_type_display': t.get_transaction_type_display(),
-                    'quantity': str(t.quantity),
-                    'technician_name': (f"{t.technician.first_name} {t.technician.last_name}".strip() or getattr(t.technician, 'email', '')) if t.technician else "",
-                    'created_at': t.created_at.isoformat() if t.created_at else None,
-                    'notes': t.notes or ''
-                }
-                for t in txs
-            ]
-        except Exception:
-            return []
+        return _serialize_issued_inventory(obj)
 
     class Meta:
         model = AMCVisit

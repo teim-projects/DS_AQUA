@@ -94,7 +94,7 @@ export default function AddAMCContractForm({
     };
 
     setLoadingCustomers(true);
-    fetch(`${CUSTOMER_API_URL}?limit=5000`, { headers })
+    fetch(`${CUSTOMER_API_URL}?limit=100`, { headers })
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         const list = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : [];

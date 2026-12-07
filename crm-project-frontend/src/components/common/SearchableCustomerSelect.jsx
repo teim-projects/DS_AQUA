@@ -1,5 +1,6 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import SearchableSelect from "./SearchableSelect";
+import { getBaseApiUrl } from "../../utils/apiConfig";
 
 function buildCustomerSearchText(c) {
   const primaryName = c.company_name || c.name || "Customer";
@@ -16,7 +17,8 @@ function defaultFormatLabel(c) {
 }
 
 /**
- * Reusable searchable customer dropdown built on SearchableSelect.
+ * Reusable searchable customer dropdown built on SearchableSelect,
+ * with automatic debounced backend search on /lead/customer/.
  */
 export default function SearchableCustomerSelect({
   customers = [],
@@ -30,9 +32,14 @@ export default function SearchableCustomerSelect({
   placeholder = "Type to search customer name...",
   inputId = "customer-searchable-select",
   accent = "blue",
+  enableRemoteSearch = true,
 }) {
   const getCustomerValue = useCallback((c) => c?.id ?? "", []);
   const getCustomerLabel = useCallback((c) => formatLabel(c), [formatLabel]);
+  const customerSearchUrl = useMemo(
+    () => (enableRemoteSearch ? `${getBaseApiUrl().replace(/\/$/, "")}/lead/customer/` : ""),
+    [enableRemoteSearch]
+  );
 
   return (
     <SearchableSelect
@@ -43,6 +50,7 @@ export default function SearchableCustomerSelect({
       getOptionValue={getCustomerValue}
       getOptionLabel={getCustomerLabel}
       getSearchText={buildCustomerSearchText}
+      searchUrl={customerSearchUrl}
       loading={loading}
       disabled={disabled}
       clearable={clearable}

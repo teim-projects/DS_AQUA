@@ -117,8 +117,11 @@ class RoleViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
-        # Ensure default Technician role always exists
-        Role.objects.get_or_create(name='Technician')
+        from .cache_utils import safe_cache_get, safe_cache_set
+
+        if not safe_cache_get("crm:role_technician_seeded"):
+            Role.objects.get_or_create(name='Technician')
+            safe_cache_set("crm:role_technician_seeded", True, timeout=3600)
         return Role.objects.all().order_by('id')
 
     def destroy(self, request, *args, **kwargs):

@@ -314,9 +314,9 @@ export default function AddDeliveryChallanModal({
       })
       .catch((e) => console.warn("Failed to fetch services:", e));
 
-    // Fetch Customers
+    // Fetch Customers (initial lightweight slice; full search handled on demand)
     axios
-      .get(`${baseApi}/lead/customer/?limit=5000`, { headers })
+      .get(`${baseApi}/lead/customer/?limit=100`, { headers })
       .then((res) => {
         if (!isMounted) return;
         setCustomersList(Array.isArray(res.data) ? res.data : res.data?.results || []);
@@ -750,10 +750,10 @@ export default function AddDeliveryChallanModal({
   };
 
   // Auto-populate Direct Customer selection
-  const handleDirectCustomerSelect = (cId) => {
+  const handleDirectCustomerSelect = (cId, custObj = null) => {
     setSelectedCustomerId(cId);
     if (!cId) return;
-    const cust = customersList.find((c) => String(c.id) === String(cId));
+    const cust = custObj || customersList.find((c) => String(c.id) === String(cId));
     if (!cust) return;
     const company = cust.company_name || cust.name || "";
     setBillToCompanyName(company ? `M/S. ${company.toUpperCase()}` : "");

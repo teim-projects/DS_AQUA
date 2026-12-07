@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef, Suspense, lazy } from "react";
 import { useNavigate, Link, useLocation } from "react-router-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -13,8 +13,8 @@ import {
 import { useUserRole } from "../hooks/useAuth";
 import { getBaseApiUrl } from "../utils/apiConfig";
 import { getValidAccessToken, clearAuthSession } from "../utils/authUtils";
-import NotificationDrawer from "./NotificationDrawer";
-import ChatbotAssistant from "./chatbot/ChatbotAssistant";
+const NotificationDrawer = lazy(() => import("./NotificationDrawer"));
+const ChatbotAssistant = lazy(() => import("./chatbot/ChatbotAssistant"));
 import { Sparkles, Droplets } from "lucide-react";
 
 const baseApi = getBaseApiUrl();
@@ -279,6 +279,7 @@ export default function Sidebar({ children }) {
   const [isOpen, setIsOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
+  const [hasOpenedChatbot, setHasOpenedChatbot] = useState(false);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [collapsedSections, setCollapsedSections] = useState({});
   const location = useLocation();
@@ -577,7 +578,10 @@ export default function Sidebar({ children }) {
           onNotificationClick={() => setIsNotificationOpen(true)}
           unreadCount={unreadNotifCount}
           modules={filteredItems}
-          onChatbotClick={() => setIsChatbotOpen((prev) => !prev)}
+          onChatbotClick={() => {
+            setHasOpenedChatbot(true);
+            setIsChatbotOpen((prev) => !prev);
+          }}
           isChatbotOpen={isChatbotOpen}
         />
 
@@ -587,17 +591,23 @@ export default function Sidebar({ children }) {
       </div>
 
       {/* NOTIFICATION DRAWER - SLIDES IN FROM RIGHT */}
-      <NotificationDrawer
-        isOpen={isNotificationOpen}
-        onClose={() => setIsNotificationOpen(false)}
-        onUnreadCountChange={setUnreadNotifCount}
-      />
+      <Suspense fallback={null}>
+        <NotificationDrawer
+          isOpen={isNotificationOpen}
+          onClose={() => setIsNotificationOpen(false)}
+          onUnreadCountChange={setUnreadNotifCount}
+        />
+      </Suspense>
 
       {/* AI CHATBOT ASSISTANT - DRAGGABLE ANYWHERE */}
-      <ChatbotAssistant
-        isOpen={isChatbotOpen}
-        onClose={() => setIsChatbotOpen(false)}
-      />
+      {(hasOpenedChatbot || isChatbotOpen) && (
+        <Suspense fallback={null}>
+          <ChatbotAssistant
+            isOpen={isChatbotOpen}
+            onClose={() => setIsChatbotOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

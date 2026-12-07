@@ -1,6 +1,55 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getValidAccessToken, clearAuthSession } from '../utils/authUtils';
 
+let sharedProfilePromise = null;
+let sharedProfileToken = null;
+let sharedProfileData = null;
+let sharedProfileFetchedAt = 0;
+
+function resetUserProfileCache() {
+  sharedProfilePromise = null;
+  sharedProfileToken = null;
+  sharedProfileData = null;
+  sharedProfileFetchedAt = 0;
+}
+
+function fetchSharedUserProfile(baseApi, token) {
+  const now = Date.now();
+  if (
+    sharedProfileData &&
+    sharedProfileToken === token &&
+    now - sharedProfileFetchedAt < 5000
+  ) {
+    return Promise.resolve(sharedProfileData);
+  }
+  if (sharedProfilePromise && sharedProfileToken === token) {
+    return sharedProfilePromise;
+  }
+
+  sharedProfileToken = token;
+  sharedProfilePromise = fetch(`${baseApi}/auth/me/`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+    .then(res => {
+      if (res.status === 401 || res.status === 502 || res.status === 503 || res.status === 504) {
+        clearAuthSession();
+        throw new Error("Unauthorized");
+      }
+      if (!res.ok) throw new Error("Failed to fetch user");
+      return res.json();
+    })
+    .then(data => {
+      sharedProfileData = data;
+      sharedProfileFetchedAt = Date.now();
+      return data;
+    })
+    .finally(() => {
+      sharedProfilePromise = null;
+    });
+
+  return sharedProfilePromise;
+}
+
 const SYSTEM_MODULE_KEYS = [
   "dashboard",
   "leads",
@@ -51,6 +100,7 @@ export function useUserRole(baseApi) {
 
   useEffect(() => {
     const handleAuthChange = () => {
+      resetUserProfileCache();
       setTrigger(prev => prev + 1);
     };
     window.addEventListener("authChange", handleAuthChange);
@@ -60,8 +110,10 @@ export function useUserRole(baseApi) {
   }, []);
 
   useEffect(() => {
+    let active = true;
     const token = getValidAccessToken();
     if (!token) {
+      resetUserProfileCache();
       setUserInfo(null);
       localStorage.removeItem("crm_user_info");
       setIsLoading(false);
@@ -69,18 +121,9 @@ export function useUserRole(baseApi) {
     }
 
     if (!userInfo) setIsLoading(true);
-    fetch(`${baseApi}/auth/me/`, {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-      .then(res => {
-        if (res.status === 401 || res.status === 502 || res.status === 503 || res.status === 504) {
-          clearAuthSession();
-          throw new Error("Unauthorized");
-        }
-        if (!res.ok) throw new Error("Failed to fetch user");
-        return res.json();
-      })
+    fetchSharedUserProfile(baseApi, token)
       .then(data => {
+        if (!active) return;
         setUserInfo(data);
         try {
           localStorage.setItem("crm_user_info", JSON.stringify(data));
@@ -89,6 +132,7 @@ export function useUserRole(baseApi) {
         }
       })
       .catch(err => {
+        if (!active) return;
         console.error("Failed to fetch user profile:", err);
         setUserInfo(null);
         if (err?.name !== "AbortError") {
@@ -98,8 +142,12 @@ export function useUserRole(baseApi) {
         }
       })
       .finally(() => {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       });
+
+    return () => {
+      active = false;
+    };
   }, [baseApi, trigger]);
 
   const userRole = userInfo?.role || (userInfo?.is_superuser ? { id: 1, name: "admin" } : null);

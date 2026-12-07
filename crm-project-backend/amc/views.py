@@ -10,7 +10,11 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.db.models import Q
+import time
 from api.permissions import is_admin_or_subadmin
+from api.cache_utils import safe_cache_get, safe_cache_set
+
+_LAST_AMC_CYCLE_SYNC_TS = 0.0
 from .models import AMCContract, AMCStatus, AMCCycle, AMCService, AMCVisit, ServiceCategory, ServiceStatus, ServiceAttachment
 from .serializers import (
     AMCContractSerializer,
@@ -29,12 +33,38 @@ class AMCContractViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, OrderingFilter]
     filterset_fields = ['customer', 'project', 'support_coordinator', 'status', 'amc_type', 'payment_frequency']
-    search_fields = ['contract_id', 'customer__company_name', 'customer__name', 'product', 'project__project_code']
+    search_fields = ['contract_id', 'customer__name', 'customer__customer_code', 'customer__contact_person', 'product', 'project__project_code']
     ordering_fields = ['created_at', 'start_date', 'end_date', 'annual_value', 'status']
 
     def get_queryset(self):
+        global _LAST_AMC_CYCLE_SYNC_TS
         user = self.request.user
-        qs = AMCContract.objects.all().order_by('-updated_at', '-created_at')
+        qs = (
+            AMCContract.objects
+            .select_related(
+                'customer',
+                'customer__sales_executive',
+                'customer__lead',
+                'customer__referred_by_customer',
+                'project',
+                'project__customer',
+                'project__project_executive',
+                'project__created_by',
+                'support_coordinator',
+                'created_by',
+            )
+            .prefetch_related(
+                'cycles__created_by',
+                'cycles__visits',
+                'advance_receipts',
+                'customer__projects',
+                'customer__referred_leads',
+                'project__amc_contracts',
+                'project__technicians',
+                'project__advance_receipts',
+            )
+            .order_by('-updated_at', '-created_at')
+        )
         if not is_admin_or_subadmin(user):
             qs = qs.filter(
                 Q(support_coordinator=user) |
@@ -43,9 +73,13 @@ class AMCContractViewSet(viewsets.ModelViewSet):
                 Q(customer__lead__assigned_executive=user) |
                 Q(customer__lead__created_by=user)
             )
-        # Synchronize cycle dates and active statuses for fetched contracts
-        for amc in qs[:50]:
-            amc.sync_active_cycle_data()
+        # Synchronize cycle dates and active statuses at most once every 5 minutes
+        now = time.monotonic()
+        if getattr(self, 'action', None) == 'list' and (now - _LAST_AMC_CYCLE_SYNC_TS >= 300) and not safe_cache_get("crm:amc_cycle_sync_recent"):
+            _LAST_AMC_CYCLE_SYNC_TS = now
+            safe_cache_set("crm:amc_cycle_sync_recent", True, timeout=300)
+            for amc in qs[:50]:
+                amc.sync_active_cycle_data()
         return qs
 
     def perform_create(self, serializer):
@@ -173,12 +207,36 @@ class AMCServiceViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, OrderingFilter]
     filterset_fields = ['customer', 'project', 'service_type', 'status', 'priority', 'service_engineer']
-    search_fields = ['service_number', 'customer__company_name', 'customer__name', 'description', 'resolution_notes']
+    search_fields = ['service_number', 'customer__name', 'customer__customer_code', 'description', 'resolution_notes']
     ordering_fields = ['service_date', 'created_at', 'status', 'priority', 'service_cost']
 
     def get_queryset(self):
         user = self.request.user
-        qs = AMCService.objects.filter(service_category=ServiceCategory.SINGLE_SERVICE).order_by('-service_date', '-created_at')
+        qs = (
+            AMCService.objects
+            .filter(service_category=ServiceCategory.SINGLE_SERVICE)
+            .select_related(
+                'customer',
+                'customer__sales_executive',
+                'customer__lead',
+                'customer__referred_by_customer',
+                'amc_contract',
+                'project',
+                'service_engineer',
+                'created_by',
+            )
+            .prefetch_related(
+                'technicians',
+                'technician_activities__technician',
+                'attachments__uploaded_by',
+                'issued_inventory__item',
+                'issued_inventory__technician',
+                'advance_receipts',
+                'customer__projects',
+                'customer__referred_leads',
+            )
+            .order_by('-service_date', '-created_at')
+        )
         if not is_admin_or_subadmin(user):
             qs = qs.filter(
                 Q(service_engineer=user) |
@@ -299,12 +357,55 @@ class AMCVisitViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, OrderingFilter]
     filterset_fields = ['customer', 'amc_contract', 'cycle', 'project', 'visit_type', 'status', 'priority', 'service_engineer']
-    search_fields = ['visit_number', 'customer__company_name', 'customer__name', 'description', 'resolution_notes']
+    search_fields = ['visit_number', 'customer__name', 'customer__customer_code', 'description', 'resolution_notes']
     ordering_fields = ['visit_date', 'visit_index', 'created_at', 'status', 'priority']
 
     def get_queryset(self):
         user = self.request.user
-        qs = AMCVisit.objects.all().order_by('visit_date', 'visit_index', '-created_at')
+        qs = (
+            AMCVisit.objects
+            .select_related(
+                'customer',
+                'customer__sales_executive',
+                'customer__lead',
+                'customer__referred_by_customer',
+                'amc_contract',
+                'amc_contract__customer',
+                'amc_contract__customer__sales_executive',
+                'amc_contract__customer__lead',
+                'amc_contract__customer__referred_by_customer',
+                'amc_contract__project',
+                'amc_contract__support_coordinator',
+                'amc_contract__created_by',
+                'cycle',
+                'project',
+                'project__customer',
+                'project__project_executive',
+                'project__created_by',
+                'service_engineer',
+                'created_by',
+            )
+            .prefetch_related(
+                'technicians',
+                'technician_activities__technician',
+                'attachments__uploaded_by',
+                'issued_inventory__item',
+                'issued_inventory__technician',
+                'customer__projects',
+                'customer__referred_leads',
+                'amc_contract__cycles__created_by',
+                'amc_contract__cycles__visits',
+                'amc_contract__advance_receipts',
+                'amc_contract__customer__projects',
+                'amc_contract__customer__referred_leads',
+                'project__amc_contracts',
+                'project__technicians',
+                'project__advance_receipts',
+                'project__customer__projects',
+                'project__customer__referred_leads',
+            )
+            .order_by('visit_date', 'visit_index', '-created_at')
+        )
         if not is_admin_or_subadmin(user):
             qs = qs.filter(
                 Q(service_engineer=user) |

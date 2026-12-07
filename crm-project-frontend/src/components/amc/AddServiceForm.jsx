@@ -65,7 +65,7 @@ export default function AddServiceForm({
 
     setLoadingOptions(true);
     Promise.all([
-      fetch(`${BASE_API}/lead/customer/?limit=5000`, { headers }).then((r) => (r.ok ? r.json() : [])),
+      fetch(`${BASE_API}/lead/customer/?limit=100`, { headers }).then((r) => (r.ok ? r.json() : [])),
       fetch(`${BASE_API}/auth/staff/?limit=1000`, { headers }).then((r) => (r.ok ? r.json() : [])),
       fetch(`${BASE_API}/lead/projects/?limit=1000`, { headers }).then((r) => (r.ok ? r.json() : [])),
     ])

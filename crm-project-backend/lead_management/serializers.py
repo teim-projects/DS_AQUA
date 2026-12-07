@@ -36,8 +36,13 @@ def resolve_product_names_list(items):
 
     prod_map = {}
     if ids_to_lookup:
-        for p in Product.objects.filter(id__in=ids_to_lookup):
-            prod_map[p.id] = p.name
+        from api.cache_utils import get_product_name_map_cached
+        cached_map = get_product_name_map_cached(timeout=120)
+        prod_map = {pid: cached_map[pid] for pid in ids_to_lookup if pid in cached_map}
+        missing_ids = [pid for pid in ids_to_lookup if pid not in prod_map]
+        if missing_ids:
+            for p in Product.objects.filter(id__in=missing_ids):
+                prod_map[p.id] = p.name
 
     resolved = []
     for item in items:
@@ -598,7 +603,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     def get_advance_receipts(self, obj):
         try:
-            receipts = obj.advance_receipts.all().order_by('-id')
+            receipts = sorted(obj.advance_receipts.all(), key=lambda r: r.id, reverse=True)
             return [
                 {
                     'id': r.id,
@@ -616,53 +621,38 @@ class ProjectSerializer(serializers.ModelSerializer):
         except Exception:
             return []
 
-    def get_has_amc(self, obj):
+    def _get_latest_amc(self, obj):
         try:
-            if hasattr(obj, 'amc_contracts') and obj.amc_contracts.exists():
-                return True
+            if hasattr(obj, 'amc_contracts'):
+                contracts = list(obj.amc_contracts.all())
+                if contracts:
+                    return max(contracts, key=lambda a: a.id)
         except Exception:
             pass
+        return None
+
+    def get_has_amc(self, obj):
+        if self._get_latest_amc(obj) is not None:
+            return True
         return bool(obj.amc_start_date and obj.amc_end_date)
 
     def get_amc_contract_number(self, obj):
-        try:
-            if hasattr(obj, 'amc_contracts'):
-                amc = obj.amc_contracts.order_by('-id').first()
-                if amc:
-                    return amc.contract_id
-        except Exception:
-            pass
-        return None
+        amc = self._get_latest_amc(obj)
+        return amc.contract_id if amc else None
 
     def get_amc_contract_id(self, obj):
-        try:
-            if hasattr(obj, 'amc_contracts'):
-                amc = obj.amc_contracts.order_by('-id').first()
-                if amc:
-                    return amc.id
-        except Exception:
-            pass
-        return None
+        amc = self._get_latest_amc(obj)
+        return amc.id if amc else None
 
     def get_amc_service_frequency(self, obj):
-        try:
-            if hasattr(obj, 'amc_contracts'):
-                amc = obj.amc_contracts.order_by('-id').first()
-                if amc:
-                    return amc.get_service_frequency_display() if hasattr(amc, 'get_service_frequency_display') else amc.service_frequency
-        except Exception:
-            pass
+        amc = self._get_latest_amc(obj)
+        if amc:
+            return amc.get_service_frequency_display() if hasattr(amc, 'get_service_frequency_display') else amc.service_frequency
         return None
 
     def get_amc_no_of_visits(self, obj):
-        try:
-            if hasattr(obj, 'amc_contracts'):
-                amc = obj.amc_contracts.order_by('-id').first()
-                if amc:
-                    return amc.no_of_visits
-        except Exception:
-            pass
-        return None
+        amc = self._get_latest_amc(obj)
+        return amc.no_of_visits if amc else None
 
     class Meta:
         model = Project

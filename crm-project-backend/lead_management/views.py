@@ -22,9 +22,8 @@ class CustomerViewsets(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     filter_backends = [filters.SearchFilter]
     search_fields = [
-        'name', '=email', 'secondary_email', 'contact_number',
-        'poc_name', 'poc_contact_number', 'land_line_no',
-        'city', 'state', 'site_city', 'site_state', 'pin_code'
+        'name', 'customer_code', 'contact_person', 'email', 'contact_number',
+        'city', 'state', 'pin_code', 'gst_number', 'billing_address'
     ]
 
     def get_queryset(self):
@@ -239,12 +238,30 @@ class ProjectViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, OrderingFilter]
     filterset_fields = ['customer', 'project_executive', 'project_stage', 'priority']
-    search_fields = ['project_code', 'customer__company_name', 'customer__name', 'project_scope_requirements']
+    search_fields = ['project_code', 'customer__name', 'customer__customer_code', 'customer__contact_person', 'project_scope_requirements']
     ordering_fields = ['created_at', 'start_date', 'expected_to_go_live', 'project_value', 'priority']
 
     def get_queryset(self):
         user = self.request.user
-        queryset = Project.objects.all().prefetch_related('amc_contracts', 'technicians').select_related('customer', 'project_executive', 'created_by').order_by('-created_at')
+        queryset = (
+            Project.objects
+            .select_related(
+                'customer',
+                'customer__sales_executive',
+                'customer__lead',
+                'customer__referred_by_customer',
+                'project_executive',
+                'created_by',
+            )
+            .prefetch_related(
+                'amc_contracts',
+                'technicians',
+                'advance_receipts',
+                'customer__projects',
+                'customer__referred_leads',
+            )
+            .order_by('-created_at')
+        )
         if not is_admin_or_subadmin(user):
             queryset = queryset.filter(
                 Q(project_executive=user) |
@@ -1432,6 +1449,13 @@ class PublicMetricsView(APIView):
     authentication_classes = []
 
     def get(self, request):
+        from api.cache_utils import safe_cache_get, safe_cache_set
+
+        cache_key = "crm:public_metrics:v1"
+        cached = safe_cache_get(cache_key)
+        if isinstance(cached, dict):
+            return Response(cached, status=status.HTTP_200_OK)
+
         total_leads = lead_management.objects.count()
         total_customers = Customer.objects.count()
         total_projects = Project.objects.count()
@@ -1441,10 +1465,12 @@ class PublicMetricsView(APIView):
         else:
             conversion_rate = 0.0
 
-        return Response({
+        payload = {
             "total_leads": total_leads,
             "total_customers": total_customers,
             "total_projects": total_projects,
             "conversion_rate": f"{conversion_rate}%",
             "conversion_rate_value": conversion_rate,
-        }, status=status.HTTP_200_OK)
+        }
+        safe_cache_set(cache_key, payload, timeout=120)
+        return Response(payload, status=status.HTTP_200_OK)
