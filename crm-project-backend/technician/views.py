@@ -28,12 +28,24 @@ def get_base_technician_work(user, filter_technician_id=None):
     Returns (single_services_qs, amc_visits_qs) scoped to technician.
     """
     srv_qs = AMCService.objects.all().select_related(
-        'customer', 'project', 'service_engineer'
-    ).prefetch_related('technicians', 'technician_activities')
+        'customer', 'amc_contract', 'project', 'service_engineer'
+    ).prefetch_related(
+        'technicians__role',
+        'technician_activities__technician',
+        'attachments__uploaded_by',
+        'issued_inventory__item',
+        'issued_inventory__technician',
+    )
 
     vis_qs = AMCVisit.objects.all().select_related(
         'customer', 'amc_contract', 'project', 'service_engineer'
-    ).prefetch_related('technicians', 'technician_activities')
+    ).prefetch_related(
+        'technicians__role',
+        'technician_activities__technician',
+        'attachments__uploaded_by',
+        'issued_inventory__item',
+        'issued_inventory__technician',
+    )
 
     if is_admin_or_subadmin(user):
         if filter_technician_id:
@@ -215,8 +227,8 @@ class TechnicianWorkDeskListView(APIView):
         if search:
             srv_qs = srv_qs.filter(
                 Q(service_number__icontains=search) |
-                Q(customer__company_name__icontains=search) |
                 Q(customer__name__icontains=search) |
+                Q(customer__customer_code__icontains=search) |
                 Q(equipment__icontains=search) |
                 Q(description__icontains=search) |
                 Q(resolution_notes__icontains=search) |
@@ -224,8 +236,8 @@ class TechnicianWorkDeskListView(APIView):
             )
             vis_qs = vis_qs.filter(
                 Q(visit_number__icontains=search) |
-                Q(customer__company_name__icontains=search) |
                 Q(customer__name__icontains=search) |
+                Q(customer__customer_code__icontains=search) |
                 Q(equipment__icontains=search) |
                 Q(description__icontains=search) |
                 Q(resolution_notes__icontains=search) |

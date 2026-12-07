@@ -12,7 +12,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { useUserRole } from "../hooks/useAuth";
 import { getBaseApiUrl } from "../utils/apiConfig";
-import { getValidAccessToken, clearAuthSession } from "../utils/authUtils";
+import { getValidAccessToken, clearAuthSession, verifyBackendSession } from "../utils/authUtils";
 const NotificationDrawer = lazy(() => import("./NotificationDrawer"));
 const ChatbotAssistant = lazy(() => import("./chatbot/ChatbotAssistant"));
 import { Sparkles, Droplets } from "lucide-react";
@@ -651,13 +651,21 @@ const Navbar = ({
       );
       if (res.ok) {
         setIsAuthenticated(true);
-      } else if (res.status === 401 || res.status === 502 || res.status === 503 || res.status === 504) {
+      } else if (res.status === 401) {
         handleLogout();
+      } else if (res.status === 502 || res.status === 503 || res.status === 504) {
+        const stillUp = await verifyBackendSession(baseApi, { force: true });
+        if (!stillUp) {
+          handleLogout();
+        }
       }
     } catch (e) {
       if (e?.name !== "AbortError") {
         console.warn("Backend unreachable or session check failed:", e);
-        handleLogout();
+        const stillUp = await verifyBackendSession(baseApi, { force: true });
+        if (!stillUp) {
+          handleLogout();
+        }
       }
     }
   }, [baseApi, handleLogout]);

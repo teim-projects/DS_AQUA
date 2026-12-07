@@ -102,29 +102,47 @@ export async function verifyBackendSession(baseApi, { force = false } = {}) {
 
   const fetchImpl = rawFetchRef || window.fetch.bind(window);
   inFlightVerifyPromise = (async () => {
-    try {
+    const attemptVerify = async () => {
       const res = await fetchImpl(`${baseApi}/auth/me/`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (
-        res.status === 401 ||
-        res.status === 502 ||
-        res.status === 503 ||
-        res.status === 504
-      ) {
+      if (res.status === 401) {
+        return { ok: false, confirmed401: true };
+      }
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        return { ok: false, confirmed401: false };
+      }
+      return { ok: true, confirmed401: false };
+    };
+
+    try {
+      let result = await attemptVerify().catch((err) => {
+        if (err?.name === "AbortError") throw err;
+        return { ok: false, confirmed401: false };
+      });
+
+      if (result.confirmed401) {
         clearAuthSession();
         return false;
       }
-      if (res.ok) {
-        lastVerifiedAt = Date.now();
-        return true;
+
+      if (!result.ok) {
+        // Retry once after a short delay so a transient 502/504 worker restart doesn't log users out
+        await new Promise((r) => setTimeout(r, 600));
+        result = await attemptVerify().catch((err) => {
+          if (err?.name === "AbortError") throw err;
+          return { ok: false, confirmed401: false };
+        });
+        if (!result.ok) {
+          clearAuthSession();
+          return false;
+        }
       }
+
+      lastVerifiedAt = Date.now();
       return true;
-    } catch (err) {
-      if (err?.name !== "AbortError") {
-        clearAuthSession();
-      }
-      return false;
+    } catch {
+      return true;
     } finally {
       inFlightVerifyPromise = null;
     }
@@ -151,24 +169,18 @@ export function installBackendAuthGuard(baseApi) {
     const isSessionEndpoint =
       url.includes("/auth/me/") || url.includes("/auth/dj-rest-auth/user/");
 
+    if (isSessionEndpoint && status === 401) {
+      clearAuthSession();
+      return;
+    }
+
     if (
-      isSessionEndpoint &&
-      (status === null ||
-        status === 401 ||
-        status === 502 ||
-        status === 503 ||
-        status === 504)
+      status === 401 ||
+      status === null ||
+      status === 502 ||
+      status === 503 ||
+      status === 504
     ) {
-      clearAuthSession();
-      return;
-    }
-
-    if (status === 401) {
-      clearAuthSession();
-      return;
-    }
-
-    if (status === null || status === 502 || status === 503 || status === 504) {
       verifyBackendSession(baseApi, { force: true });
     }
   };

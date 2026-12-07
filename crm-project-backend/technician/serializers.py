@@ -52,6 +52,68 @@ class TechnicianActivitySerializer(serializers.ModelSerializer):
         return name or getattr(obj.technician, 'username', None) or obj.technician.email
 
 
+def _build_milestones(obj):
+    acts = sorted(obj.technician_activities.all(), key=lambda a: a.created_at)
+    journey = next((a for a in acts if a.action == 'journey_started'), None)
+    visit = next((a for a in acts if a.action == 'visit_started'), None)
+    completed = next((a for a in acts if a.action == 'job_completed'), None)
+
+    def _tech_name(act):
+        if not act or not act.technician:
+            return None
+        return (
+            f"{act.technician.first_name} {act.technician.last_name}".strip()
+            or getattr(act.technician, 'username', None)
+            or act.technician.email
+        )
+
+    return {
+        'journey_started_at': journey.created_at.isoformat() if journey else None,
+        'journey_lat': float(journey.latitude) if journey and journey.latitude is not None else None,
+        'journey_lng': float(journey.longitude) if journey and journey.longitude is not None else None,
+        'journey_accuracy': journey.accuracy if journey else None,
+        'journey_technician': _tech_name(journey),
+        'visit_started_at': visit.created_at.isoformat() if visit else None,
+        'visit_lat': float(visit.latitude) if visit and visit.latitude is not None else None,
+        'visit_lng': float(visit.longitude) if visit and visit.longitude is not None else None,
+        'visit_accuracy': visit.accuracy if visit else None,
+        'visit_technician': _tech_name(visit),
+        'job_completed_at': completed.created_at.isoformat() if completed else None,
+        'job_completed_lat': float(completed.latitude) if completed and completed.latitude is not None else None,
+        'job_completed_lng': float(completed.longitude) if completed and completed.longitude is not None else None,
+        'job_completed_accuracy': completed.accuracy if completed else None,
+        'job_completed_technician': _tech_name(completed),
+    }
+
+
+def _build_issued_inventory(obj):
+    try:
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'issued_inventory' in prefetched:
+            txs = prefetched['issued_inventory']
+        else:
+            txs = obj.issued_inventory.all().select_related('item', 'technician')
+        return [
+            {
+                'id': t.id,
+                'item_id': t.item_id,
+                'item_name': t.item.name,
+                'item_code': t.item.item_code,
+                'capacity': t.item.capacity or '',
+                'unit': t.item.unit,
+                'transaction_type': t.transaction_type,
+                'transaction_type_display': t.get_transaction_type_display(),
+                'quantity': str(t.quantity),
+                'technician_name': (f"{t.technician.first_name} {t.technician.last_name}".strip() or getattr(t.technician, 'email', '')) if t.technician else "",
+                'created_at': t.created_at.isoformat() if t.created_at else None,
+                'notes': t.notes or ''
+            }
+            for t in txs
+        ]
+    except Exception:
+        return []
+
+
 class TechnicianServiceDetailSerializer(serializers.ModelSerializer):
     work_type = serializers.SerializerMethodField()
     customer_name = serializers.SerializerMethodField()
@@ -201,50 +263,10 @@ class TechnicianServiceDetailSerializer(serializers.ModelSerializer):
         return self.get_assigned_technicians_list(obj)
 
     def get_milestones(self, obj):
-        acts = list(obj.technician_activities.all().order_by('created_at'))
-        journey = next((a for a in acts if a.action == 'journey_started'), None)
-        visit = next((a for a in acts if a.action == 'visit_started'), None)
-        completed = next((a for a in acts if a.action == 'job_completed'), None)
-        return {
-            'journey_started_at': journey.created_at.isoformat() if journey else None,
-            'journey_lat': float(journey.latitude) if journey and journey.latitude is not None else None,
-            'journey_lng': float(journey.longitude) if journey and journey.longitude is not None else None,
-            'journey_accuracy': journey.accuracy if journey else None,
-            'journey_technician': (f"{journey.technician.first_name} {journey.technician.last_name}".strip() or getattr(journey.technician, 'username', None) or journey.technician.email) if journey and journey.technician else None,
-            'visit_started_at': visit.created_at.isoformat() if visit else None,
-            'visit_lat': float(visit.latitude) if visit and visit.latitude is not None else None,
-            'visit_lng': float(visit.longitude) if visit and visit.longitude is not None else None,
-            'visit_accuracy': visit.accuracy if visit else None,
-            'visit_technician': (f"{visit.technician.first_name} {visit.technician.last_name}".strip() or getattr(visit.technician, 'username', None) or visit.technician.email) if visit and visit.technician else None,
-            'job_completed_at': completed.created_at.isoformat() if completed else None,
-            'job_completed_lat': float(completed.latitude) if completed and completed.latitude is not None else None,
-            'job_completed_lng': float(completed.longitude) if completed and completed.longitude is not None else None,
-            'job_completed_accuracy': completed.accuracy if completed else None,
-            'job_completed_technician': (f"{completed.technician.first_name} {completed.technician.last_name}".strip() or getattr(completed.technician, 'username', None) or completed.technician.email) if completed and completed.technician else None,
-        }
+        return _build_milestones(obj)
 
     def get_issued_inventory(self, obj):
-        try:
-            txs = obj.issued_inventory.all().select_related('item', 'technician')
-            return [
-                {
-                    'id': t.id,
-                    'item_id': t.item_id,
-                    'item_name': t.item.name,
-                    'item_code': t.item.item_code,
-                    'capacity': t.item.capacity or '',
-                    'unit': t.item.unit,
-                    'transaction_type': t.transaction_type,
-                    'transaction_type_display': t.get_transaction_type_display(),
-                    'quantity': str(t.quantity),
-                    'technician_name': (f"{t.technician.first_name} {t.technician.last_name}".strip() or getattr(t.technician, 'email', '')) if t.technician else "",
-                    'created_at': t.created_at.isoformat() if t.created_at else None,
-                    'notes': t.notes or ''
-                }
-                for t in txs
-            ]
-        except Exception:
-            return []
+        return _build_issued_inventory(obj)
 
 
 class TechnicianVisitDetailSerializer(serializers.ModelSerializer):
@@ -389,48 +411,8 @@ class TechnicianVisitDetailSerializer(serializers.ModelSerializer):
         return self.get_assigned_technicians_list(obj)
 
     def get_milestones(self, obj):
-        acts = list(obj.technician_activities.all().order_by('created_at'))
-        journey = next((a for a in acts if a.action == 'journey_started'), None)
-        visit = next((a for a in acts if a.action == 'visit_started'), None)
-        completed = next((a for a in acts if a.action == 'job_completed'), None)
-        return {
-            'journey_started_at': journey.created_at.isoformat() if journey else None,
-            'journey_lat': float(journey.latitude) if journey and journey.latitude is not None else None,
-            'journey_lng': float(journey.longitude) if journey and journey.longitude is not None else None,
-            'journey_accuracy': journey.accuracy if journey else None,
-            'journey_technician': (f"{journey.technician.first_name} {journey.technician.last_name}".strip() or getattr(journey.technician, 'username', None) or journey.technician.email) if journey and journey.technician else None,
-            'visit_started_at': visit.created_at.isoformat() if visit else None,
-            'visit_lat': float(visit.latitude) if visit and visit.latitude is not None else None,
-            'visit_lng': float(visit.longitude) if visit and visit.longitude is not None else None,
-            'visit_accuracy': visit.accuracy if visit else None,
-            'visit_technician': (f"{visit.technician.first_name} {visit.technician.last_name}".strip() or getattr(visit.technician, 'username', None) or visit.technician.email) if visit and visit.technician else None,
-            'job_completed_at': completed.created_at.isoformat() if completed else None,
-            'job_completed_lat': float(completed.latitude) if completed and completed.latitude is not None else None,
-            'job_completed_lng': float(completed.longitude) if completed and completed.longitude is not None else None,
-            'job_completed_accuracy': completed.accuracy if completed else None,
-            'job_completed_technician': (f"{completed.technician.first_name} {completed.technician.last_name}".strip() or getattr(completed.technician, 'username', None) or completed.technician.email) if completed and completed.technician else None,
-        }
+        return _build_milestones(obj)
 
     def get_issued_inventory(self, obj):
-        try:
-            txs = obj.issued_inventory.all().select_related('item', 'technician')
-            return [
-                {
-                    'id': t.id,
-                    'item_id': t.item_id,
-                    'item_name': t.item.name,
-                    'item_code': t.item.item_code,
-                    'capacity': t.item.capacity or '',
-                    'unit': t.item.unit,
-                    'transaction_type': t.transaction_type,
-                    'transaction_type_display': t.get_transaction_type_display(),
-                    'quantity': str(t.quantity),
-                    'technician_name': (f"{t.technician.first_name} {t.technician.last_name}".strip() or getattr(t.technician, 'email', '')) if t.technician else "",
-                    'created_at': t.created_at.isoformat() if t.created_at else None,
-                    'notes': t.notes or ''
-                }
-                for t in txs
-            ]
-        except Exception:
-            return []
+        return _build_issued_inventory(obj)
 

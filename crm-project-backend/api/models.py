@@ -205,6 +205,7 @@ class MessageTemplate(models.Model):
         ('quotation', 'Quotations'),
         ('project', 'Projects'),
         ('amc', 'AMC Contracts'),
+        ('service', 'Services / AMC Visits'),
     ]
 
     name = models.CharField(max_length=255)
@@ -221,4 +222,4 @@ class MessageTemplate(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f"[{self.get_channel_display()} - {self.get_category_display()}] {self.name}"
+        return f"[{self.get_channel_display()} - {self.get_category_display()}] {self.name}"

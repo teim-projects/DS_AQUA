@@ -42,6 +42,7 @@ import IssueStockModal from "../inventory/IssueStockModal";
 import GeoLocationBadge from "../common/GeoLocationBadge";
 import { navigateToLocation, getGoogleMapsPinUrl, getCurrentCoordinates } from "../../utils/navigation";
 import { isServiceDue, formatDisplayDate } from "../../utils/serviceDateUtils";
+import { getValidAccessToken } from "../../utils/authUtils";
 
 export default function ServiceDetailView({
   service,
@@ -107,6 +108,7 @@ export default function ServiceDetailView({
   }, [attachments, attachmentFilter]);
 
   const BASE_API = (baseApi || import.meta.env.VITE_BASE_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+  const effectiveToken = token || getValidAccessToken() || "";
 
   // Role detection: Superadmin can directly issue stock; Technicians can only request stock
   const { userRole, userInfo, hasPermission } = useUserRole(BASE_API);
@@ -120,11 +122,10 @@ export default function ServiceDetailView({
     if (!currentService?.id) return;
     let isMounted = true;
     setLoadingAdvanceReceipts(true);
-    const authToken = token || localStorage.getItem("access") || localStorage.getItem("token") || "";
     fetch(`${BASE_API}/invoice/advance-receipts/?service=${currentService.id}&limit=50`, {
       headers: {
         "Content-Type": "application/json",
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
       },
     })
       .then((res) => (res.ok ? res.json() : Promise.reject(res)))
@@ -187,7 +188,7 @@ export default function ServiceDetailView({
     try {
       setLoadingNotes(true);
       const res = await fetch(endpoint, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {},
       });
       if (res.ok) {
         const data = await res.json();
@@ -215,7 +216,7 @@ export default function ServiceDetailView({
     try {
       setLoadingAttachments(true);
       const res = await fetch(endpoint, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {},
       });
       if (res.ok) {
         const data = await res.json();
@@ -260,7 +261,7 @@ export default function ServiceDetailView({
     setLoadingIssuedStock(true);
     try {
       const res = await fetch(`${BASE_API}/inventory/transactions/?${targetParam}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {},
       });
       if (res.ok) {
         const data = await res.json();
@@ -279,7 +280,7 @@ export default function ServiceDetailView({
   const fetchInventoryItems = async () => {
     try {
       const res = await fetch(`${BASE_API}/inventory/items/`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {},
       });
       if (res.ok) {
         const data = await res.json();
@@ -419,7 +420,7 @@ export default function ServiceDetailView({
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
         },
         body: JSON.stringify(payload),
       });
@@ -671,7 +672,7 @@ export default function ServiceDetailView({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
         },
         body: JSON.stringify({
           work_type: isVisit ? "amc_visit" : "single_service",
@@ -803,7 +804,7 @@ export default function ServiceDetailView({
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
         },
         body: JSON.stringify({
           status: newStatus,
@@ -845,6 +846,34 @@ export default function ServiceDetailView({
     safeService.customer_details?.email ||
     safeService.customer_details?.email_address ||
     "";
+
+  const messageRecipientData = useMemo(
+    () => ({
+      id: safeService.id,
+      name: customerName,
+      email: customerEmail,
+      phone: customerPhone,
+      customer: safeService.customer,
+      customer_details: safeService.customer_details,
+      entity_type: "service",
+      entity_id: safeService.id,
+      service_number: safeService.service_number || safeService.visit_number,
+      service_date: safeService.service_date || safeService.visit_date,
+      customer_name: customerName,
+    }),
+    [
+      safeService.id,
+      safeService.customer,
+      safeService.customer_details,
+      safeService.service_number,
+      safeService.visit_number,
+      safeService.service_date,
+      safeService.visit_date,
+      customerName,
+      customerEmail,
+      customerPhone,
+    ]
+  );
 
   if (!currentService) return null;
 
@@ -2710,17 +2739,8 @@ export default function ServiceDetailView({
           isOpen={messageModalOpen}
           onClose={() => setMessageModalOpen(false)}
           category="service"
-          recipientData={{
-            name: customerName,
-            email: customerEmail,
-            phone: customerPhone,
-            entity_type: "service",
-            entity_id: currentService.id,
-            service_number: currentService.service_number,
-            service_date: currentService.service_date,
-            customer_name: customerName,
-          }}
-          defaultChannel={messageChannel}
+          recordData={messageRecipientData}
+          initialChannel={messageChannel}
         />
       )}
 

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getValidAccessToken, clearAuthSession } from '../utils/authUtils';
+import { getValidAccessToken, clearAuthSession, verifyBackendSession } from '../utils/authUtils';
 
 let sharedProfilePromise = null;
 let sharedProfileToken = null;
@@ -30,10 +30,14 @@ function fetchSharedUserProfile(baseApi, token) {
   sharedProfilePromise = fetch(`${baseApi}/auth/me/`, {
     headers: { Authorization: `Bearer ${token}` },
   })
-    .then(res => {
-      if (res.status === 401 || res.status === 502 || res.status === 503 || res.status === 504) {
+    .then(async res => {
+      if (res.status === 401) {
         clearAuthSession();
         throw new Error("Unauthorized");
+      }
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        await verifyBackendSession(baseApi, { force: true });
+        throw new Error("Server temporarily unavailable");
       }
       if (!res.ok) throw new Error("Failed to fetch user");
       return res.json();
@@ -134,11 +138,14 @@ export function useUserRole(baseApi) {
       .catch(err => {
         if (!active) return;
         console.error("Failed to fetch user profile:", err);
-        setUserInfo(null);
-        if (err?.name !== "AbortError") {
-          clearAuthSession();
-        } else {
-          localStorage.removeItem("crm_user_info");
+        if (err?.message === "Unauthorized") {
+          setUserInfo(null);
+        } else if (err?.name !== "AbortError") {
+          verifyBackendSession(baseApi, { force: true }).then((ok) => {
+            if (active && !ok) {
+              setUserInfo(null);
+            }
+          });
         }
       })
       .finally(() => {

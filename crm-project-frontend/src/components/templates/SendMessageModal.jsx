@@ -4,6 +4,8 @@ import { Paperclip, UploadCloud, Trash2, FileText } from "lucide-react";
 import Swal from "sweetalert2";
 import RichVisualEditor, { htmlToWhatsAppText } from "./RichVisualEditor";
 
+const EMPTY_RECORD = {};
+
 export function getRecordEmail(record = {}) {
   if (!record) return "";
   return (
@@ -170,10 +172,14 @@ export default function SendMessageModal({
   isOpen,
   onClose,
   category = "lead",
-  recordData = {},
-  initialChannel = "email",
+  recordData = null,
+  recipientData = null,
+  initialChannel = null,
+  defaultChannel = null,
   onSuccess,
 }) {
+  const effectiveRecord = recordData || recipientData || EMPTY_RECORD;
+  const effectiveInitialChannel = initialChannel || defaultChannel || "email";
   const baseApi = import.meta.env.VITE_BASE_API_URL ?? "http://127.0.0.1:8000";
 
   const [templates, setTemplates] = useState([]);
@@ -193,95 +199,108 @@ export default function SendMessageModal({
 
   // Extract recipient details on open
   useEffect(() => {
-    if (isOpen && recordData) {
-      let email = getRecordEmail(recordData);
-      let mobile = getRecordPhone(recordData);
+    if (!isOpen) return;
 
-      setRecipientEmail(email);
-      setCcEmail("");
-      setRecipientMobile(mobile);
-      setSelectedTemplateId("");
-      setSubject("");
-      setBody("");
-      setAttachedFiles([]);
-      setAttachQuotationPdf(category === "quotation");
-      setChannel(initialChannel || "email");
+    const controller = new AbortController();
+    let email = getRecordEmail(effectiveRecord);
+    let mobile = getRecordPhone(effectiveRecord);
 
-      // Asynchronous fallback: If email or mobile missing, auto-fetch from linked lead or customer
-      const token = localStorage.getItem("access") || localStorage.getItem("token") || "";
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    setRecipientEmail(email);
+    setCcEmail("");
+    setRecipientMobile(mobile);
+    setSelectedTemplateId("");
+    setSubject("");
+    setBody("");
+    setAttachedFiles([]);
+    setAttachQuotationPdf(category === "quotation");
+    setChannel(effectiveInitialChannel);
 
-      if ((!email || !mobile) && (recordData.lead || recordData.customer || recordData.customer_id)) {
-        const fetchLinkedInfo = async () => {
-          try {
-            // Check linked lead
-            const leadId = typeof recordData.lead === "object" ? recordData.lead?.id : recordData.lead;
-            if (leadId && (!email || !mobile)) {
-              const res = await fetch(`${baseApi}/lead_management/lead_management/${leadId}/`, { headers });
-              if (res.ok) {
-                const lead = await res.json();
-                if (!email && (lead.email_address || lead.email)) {
-                  email = lead.email_address || lead.email;
-                  setRecipientEmail(email);
-                }
-                if (!mobile && (lead.mobile_number || lead.contact_number || lead.phone)) {
-                  mobile = lead.mobile_number || lead.contact_number || lead.phone;
-                  setRecipientMobile(mobile);
-                }
+    // Asynchronous fallback: If email or mobile missing, auto-fetch from linked lead or customer
+    const token = localStorage.getItem("access") || localStorage.getItem("token") || "";
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+    if ((!email || !mobile) && (effectiveRecord.lead || effectiveRecord.customer || effectiveRecord.customer_id)) {
+      const fetchLinkedInfo = async () => {
+        try {
+          // Check linked lead
+          const leadId = typeof effectiveRecord.lead === "object" ? effectiveRecord.lead?.id : effectiveRecord.lead;
+          if (leadId && (!email || !mobile)) {
+            const res = await fetch(`${baseApi}/lead/lead/${leadId}/`, { headers, signal: controller.signal });
+            if (res.ok) {
+              const lead = await res.json();
+              if (!email && (lead.email_address || lead.email)) {
+                email = lead.email_address || lead.email;
+                setRecipientEmail(email);
+              }
+              if (!mobile && (lead.mobile_number || lead.contact_number || lead.phone)) {
+                mobile = lead.mobile_number || lead.contact_number || lead.phone;
+                setRecipientMobile(mobile);
               }
             }
+          }
 
-            // Check linked customer
-            const custId = typeof recordData.customer === "object" ? recordData.customer?.id : (recordData.customer || recordData.customer_id);
-            if (custId && (!email || !mobile)) {
-              const res = await fetch(`${baseApi}/lead_management/customer/${custId}/`, { headers });
-              if (res.ok) {
-                const cust = await res.json();
-                if (!email && (cust.email || cust.email_address)) {
-                  email = cust.email || cust.email_address;
-                  setRecipientEmail(email);
-                }
-                if (!mobile && (cust.contact_number || cust.mobile_number || cust.phone)) {
-                  mobile = cust.contact_number || cust.mobile_number || cust.phone;
-                  setRecipientMobile(mobile);
-                }
+          // Check linked customer
+          const custId = typeof effectiveRecord.customer === "object" ? effectiveRecord.customer?.id : (effectiveRecord.customer || effectiveRecord.customer_id);
+          if (custId && (!email || !mobile)) {
+            const res = await fetch(`${baseApi}/lead/customer/${custId}/`, { headers, signal: controller.signal });
+            if (res.ok) {
+              const cust = await res.json();
+              if (!email && (cust.email || cust.email_address)) {
+                email = cust.email || cust.email_address;
+                setRecipientEmail(email);
+              }
+              if (!mobile && (cust.contact_number || cust.mobile_number || cust.phone)) {
+                mobile = cust.contact_number || cust.mobile_number || cust.phone;
+                setRecipientMobile(mobile);
               }
             }
-          } catch (e) {
+          }
+        } catch (e) {
+          if (e?.name !== "AbortError") {
             console.error("Auto-fetch linked contact error:", e);
           }
-        };
-        fetchLinkedInfo();
-      }
-
-      fetchTemplates();
+        }
+      };
+      fetchLinkedInfo();
     }
-  }, [isOpen, category, recordData, initialChannel]);
 
-  const fetchTemplates = async () => {
+    fetchTemplates(controller.signal, effectiveInitialChannel);
+
+    return () => {
+      controller.abort();
+    };
+  }, [isOpen, category, effectiveRecord, effectiveInitialChannel, baseApi]);
+
+  const fetchTemplates = async (signal, activeChannel = channel) => {
     try {
       setLoadingTemplates(true);
       const token = localStorage.getItem("access") || localStorage.getItem("token") || "";
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
       const res = await fetch(
-        `${baseApi}/templates/message-templates/?category=${category}&is_active=true`,
-        { headers }
+        `${baseApi}/templates/message-templates/?category=${encodeURIComponent(category)}&is_active=true`,
+        { headers, signal }
       );
       if (res.ok) {
         const data = await res.json();
         const list = Array.isArray(data) ? data : data.results || [];
         setTemplates(list);
 
-        const matching = list.filter((t) => t.channel === channel);
+        const matching = list.filter((t) => t.channel === activeChannel);
         if (matching.length > 0) {
           applyTemplate(matching[0]);
         }
+      } else {
+        setTemplates([]);
       }
     } catch (err) {
-      console.error("Error fetching templates:", err);
+      if (err?.name !== "AbortError") {
+        console.error("Error fetching templates:", err);
+      }
     } finally {
-      setLoadingTemplates(false);
+      if (!signal?.aborted) {
+        setLoadingTemplates(false);
+      }
     }
   };
 
@@ -289,8 +308,8 @@ export default function SendMessageModal({
     if (!template) return;
     setSelectedTemplateId(template.id);
     setChannel(template.channel);
-    setSubject(replacePlaceholders(template.subject || "", recordData));
-    setBody(replacePlaceholders(template.body || "", recordData));
+    setSubject(replacePlaceholders(template.subject || "", effectiveRecord));
+    setBody(replacePlaceholders(template.body || "", effectiveRecord));
   };
 
   const handleTemplateSelect = (e) => {
@@ -397,12 +416,13 @@ export default function SendMessageModal({
         formData.append("html_message", body.trim());
 
         formData.append("category", category || "");
-        if (recordData?.id) {
-          formData.append("record_id", recordData.id);
+        const recId = effectiveRecord?.id || effectiveRecord?.entity_id;
+        if (recId) {
+          formData.append("record_id", recId);
         }
         if (category === "quotation") {
-          if (recordData?.id) {
-            formData.append("quotation_id", recordData.id);
+          if (recId) {
+            formData.append("quotation_id", recId);
           }
           formData.append("attach_quotation_pdf", attachQuotationPdf ? "true" : "false");
         }
