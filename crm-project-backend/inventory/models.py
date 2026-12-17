@@ -257,6 +257,7 @@ class StockTransaction(models.Model):
         ('ISSUE_STOCK', 'Stock Issued to Technician'),
         ('USED_STOCK', 'Stock Used / Consumed'),
         ('RETURN_STOCK', 'Stock Return'),
+        ('DIRECT_SALE', 'Direct Sale (Counter)'),
         ('ADJUSTMENT', 'Audit Adjustment'),
     ]
 
@@ -293,3 +294,92 @@ class StockTransaction(models.Model):
         ordering = ['-created_at']
         verbose_name = "Stock Transaction"
         verbose_name_plural = "Stock Transactions"
+
+
+class DirectSale(models.Model):
+    """Counter / Walk-in Direct Sale deducting directly from Inventory"""
+    PAYMENT_MODE_CHOICES = [
+        ('cash', 'Cash'),
+        ('online', 'Online'),
+    ]
+
+    sale_number = models.CharField(max_length=50, unique=True, blank=True, verbose_name="Sale No")
+    is_existing_customer = models.BooleanField(default=False, verbose_name="Already Customer")
+    customer = models.ForeignKey(
+        'lead_management.Customer',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='direct_sales',
+        verbose_name="Customer"
+    )
+    customer_name = models.CharField(max_length=255, blank=True, default="DS_AQUA", verbose_name="Customer Name")
+    contact_number = models.CharField(max_length=30, blank=True, null=True, verbose_name="Contact Number")
+    item = models.ForeignKey(
+        InventoryItem,
+        on_delete=models.PROTECT,
+        related_name='direct_sales',
+        verbose_name="Inventory Item"
+    )
+    quantity = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.01'))],
+        verbose_name="Quantity"
+    )
+    unit_price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(Decimal('0.00'))],
+        verbose_name="Unit Price (₹)"
+    )
+    total_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        verbose_name="Total Amount (₹)"
+    )
+    payment_mode = models.CharField(
+        max_length=20,
+        choices=PAYMENT_MODE_CHOICES,
+        default='cash',
+        blank=True,
+        null=True,
+        verbose_name="Payment Mode"
+    )
+    sale_date = models.DateField(default=timezone.now, verbose_name="Sale Date")
+    notes = models.TextField(blank=True, null=True, verbose_name="Notes")
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_direct_sales'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if not self.customer_name or not str(self.customer_name).strip():
+            self.customer_name = "DS_AQUA"
+        if not self.sale_number or not str(self.sale_number).strip():
+            year = timezone.now().year
+            num = DirectSale.objects.filter(created_at__year=year).count() + 1
+            candidate = f"DS-{year}-{num:04d}"
+            while DirectSale.objects.filter(sale_number=candidate).exists():
+                num += 1
+                candidate = f"DS-{year}-{num:04d}"
+            self.sale_number = candidate
+        self.total_amount = (
+            Decimal(str(self.quantity or 0)) * Decimal(str(self.unit_price or 0))
+        ).quantize(Decimal('0.01'))
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.sale_number} - {self.customer_name} ({self.item.name} x {self.quantity})"
+
+    class Meta:
+        ordering = ['-sale_date', '-created_at']
+        verbose_name = "Direct Sale"
+        verbose_name_plural = "Direct Sales"

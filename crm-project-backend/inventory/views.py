@@ -8,14 +8,15 @@ from django.db import transaction
 from django.utils import timezone
 from decimal import Decimal
 
-from .models import Vendor, InventoryItem, PurchaseOrder, PurchaseOrderItem, GRN, GRNItem, StockTransaction
+from .models import Vendor, InventoryItem, PurchaseOrder, PurchaseOrderItem, GRN, GRNItem, StockTransaction, DirectSale
 from .utils.pdf_generator import generate_purchase_order_pdf, generate_grn_pdf
 from .serializers import (
     VendorSerializer,
     InventoryItemSerializer,
     PurchaseOrderSerializer,
     GRNSerializer,
-    StockTransactionSerializer
+    StockTransactionSerializer,
+    DirectSaleSerializer,
 )
 
 
@@ -861,3 +862,175 @@ class StockTransactionViewSet(viewsets.ReadOnlyModelViewSet):
         qs = self.get_queryset().filter(status='PENDING_APPROVAL')
         serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class DirectSaleViewSet(viewsets.ModelViewSet):
+    """Counter / Walk-in Direct Sales with atomic inventory deduction and audit logging"""
+    queryset = DirectSale.objects.all().select_related('item', 'customer', 'created_by').order_by('-sale_date', '-created_at')
+    serializer_class = DirectSaleSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.SearchFilter]
+    search_fields = ['sale_number', 'customer_name', 'contact_number', 'item__name', 'item__item_code', 'notes']
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        item_obj = serializer.validated_data['item']
+        qty = Decimal(str(serializer.validated_data['quantity']))
+        unit_price = Decimal(str(serializer.validated_data.get('unit_price') or Decimal('0.00')))
+
+        locked_item = InventoryItem.objects.select_for_update().get(pk=item_obj.pk)
+        if locked_item.available_stock < qty:
+            return Response(
+                {
+                    'error': f'Insufficient available stock for "{locked_item.name}" ({locked_item.available_stock} {locked_item.unit} available).'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        prev_available = locked_item.available_stock
+        new_available = prev_available - qty
+        locked_item.available_stock = new_available
+        locked_item.used_stock = (locked_item.used_stock or Decimal('0.00')) + qty
+        locked_item.save(update_fields=['available_stock', 'used_stock', 'updated_at'])
+
+        user = request.user if request.user and not request.user.is_anonymous else None
+        sale = serializer.save(created_by=user)
+
+        StockTransaction.objects.create(
+            item=locked_item,
+            transaction_type='DIRECT_SALE',
+            status='COMPLETED',
+            quantity=qty,
+            previous_available=prev_available,
+            new_available=new_available,
+            unit_price=unit_price,
+            reference_number=sale.sale_number,
+            notes=f"Direct Sell to {sale.customer_name} ({sale.contact_number or 'N/A'}). {sale.notes or ''}".strip(),
+            created_by=user,
+        )
+
+        return Response(self.get_serializer(sale).data, status=status.HTTP_201_CREATED)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        old_item_id = instance.item_id
+        old_qty = Decimal(str(instance.quantity))
+
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+
+        new_item = serializer.validated_data.get('item', instance.item)
+        new_qty = Decimal(str(serializer.validated_data.get('quantity', instance.quantity)))
+        new_price = Decimal(str(serializer.validated_data.get('unit_price', instance.unit_price)))
+        user = request.user if request.user and not request.user.is_anonymous else None
+
+        if old_item_id == new_item.id:
+            delta = new_qty - old_qty
+            if delta != 0:
+                locked_item = InventoryItem.objects.select_for_update().get(pk=old_item_id)
+                if delta > 0 and locked_item.available_stock < delta:
+                    return Response(
+                        {
+                            'error': f'Insufficient available stock for "{locked_item.name}" ({locked_item.available_stock} {locked_item.unit} available).'
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                prev_available = locked_item.available_stock
+                new_available = prev_available - delta
+                locked_item.available_stock = new_available
+                locked_item.used_stock = max(Decimal('0.00'), (locked_item.used_stock or Decimal('0.00')) + delta)
+                locked_item.save(update_fields=['available_stock', 'used_stock', 'updated_at'])
+
+                StockTransaction.objects.create(
+                    item=locked_item,
+                    transaction_type='DIRECT_SALE' if delta > 0 else 'ADJUSTMENT',
+                    status='COMPLETED',
+                    quantity=abs(delta),
+                    previous_available=prev_available,
+                    new_available=new_available,
+                    unit_price=new_price,
+                    reference_number=instance.sale_number,
+                    notes=f"Direct Sell updated ({old_qty} -> {new_qty} {locked_item.unit}).",
+                    created_by=user,
+                )
+        else:
+            old_locked = InventoryItem.objects.select_for_update().get(pk=old_item_id)
+            old_prev = old_locked.available_stock
+            old_locked.available_stock = old_prev + old_qty
+            old_locked.used_stock = max(Decimal('0.00'), (old_locked.used_stock or Decimal('0.00')) - old_qty)
+            old_locked.save(update_fields=['available_stock', 'used_stock', 'updated_at'])
+
+            new_locked = InventoryItem.objects.select_for_update().get(pk=new_item.id)
+            if new_locked.available_stock < new_qty:
+                transaction.set_rollback(True)
+                return Response(
+                    {
+                        'error': f'Insufficient available stock for "{new_locked.name}" ({new_locked.available_stock} {new_locked.unit} available).'
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            new_prev = new_locked.available_stock
+            new_locked.available_stock = new_prev - new_qty
+            new_locked.used_stock = (new_locked.used_stock or Decimal('0.00')) + new_qty
+            new_locked.save(update_fields=['available_stock', 'used_stock', 'updated_at'])
+
+            StockTransaction.objects.create(
+                item=old_locked,
+                transaction_type='ADJUSTMENT',
+                status='COMPLETED',
+                quantity=old_qty,
+                previous_available=old_prev,
+                new_available=old_locked.available_stock,
+                unit_price=instance.unit_price,
+                reference_number=instance.sale_number,
+                notes=f"Direct Sell item changed (restored {old_qty} {old_locked.unit}).",
+                created_by=user,
+            )
+            StockTransaction.objects.create(
+                item=new_locked,
+                transaction_type='DIRECT_SALE',
+                status='COMPLETED',
+                quantity=new_qty,
+                previous_available=new_prev,
+                new_available=new_locked.available_stock,
+                unit_price=new_price,
+                reference_number=instance.sale_number,
+                notes=f"Direct Sell item changed (deducted {new_qty} {new_locked.unit}).",
+                created_by=user,
+            )
+
+        sale = serializer.save()
+        return Response(self.get_serializer(sale).data, status=status.HTTP_200_OK)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        locked_item = InventoryItem.objects.select_for_update().get(pk=instance.item_id)
+        qty = Decimal(str(instance.quantity))
+        prev_available = locked_item.available_stock
+        new_available = prev_available + qty
+        locked_item.available_stock = new_available
+        locked_item.used_stock = max(Decimal('0.00'), (locked_item.used_stock or Decimal('0.00')) - qty)
+        locked_item.save(update_fields=['available_stock', 'used_stock', 'updated_at'])
+
+        user = request.user if request.user and not request.user.is_anonymous else None
+        StockTransaction.objects.create(
+            item=locked_item,
+            transaction_type='ADJUSTMENT',
+            status='COMPLETED',
+            quantity=qty,
+            previous_available=prev_available,
+            new_available=new_available,
+            unit_price=instance.unit_price,
+            reference_number=instance.sale_number,
+            notes=f"Direct Sell {instance.sale_number} deleted — stock restored.",
+            created_by=user,
+        )
+
+        instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

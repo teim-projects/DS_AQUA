@@ -133,8 +133,8 @@ export default function LeadDashboard({
               )}
             </h3>
             <p className="text-[11px] font-medium text-emerald-600 flex items-center gap-1">
-              <span>{stats.convertedLeads || 0} converted</span>
-              <span className="text-slate-400 font-normal">to customers</span>
+              <span>{stats.convertedFromLeads ?? stats.convertedLeads ?? 0} converted</span>
+              <span className="text-slate-400 font-normal">from leads</span>
             </p>
           </div>
           <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl">
@@ -169,8 +169,17 @@ export default function LeadDashboard({
               )}
             </h3>
             <p className="text-[11px] font-medium text-emerald-600 flex items-center gap-1">
-              <span>Active customers</span>
-              <span className="text-slate-400 font-normal">in system</span>
+              {stats.directCustomers > 0 ? (
+                <>
+                  <span>{stats.directCustomers} direct</span>
+                  <span className="text-slate-400 font-normal">without lead</span>
+                </>
+              ) : (
+                <>
+                  <span>Active customers</span>
+                  <span className="text-slate-400 font-normal">in system</span>
+                </>
+              )}
             </p>
           </div>
           <div className="p-2.5 bg-purple-50 text-purple-600 rounded-xl">
@@ -208,7 +217,7 @@ export default function LeadDashboard({
             <p className="text-[11px] font-medium text-emerald-600 flex items-center gap-1">
               <span>{stats.convertedLeads || 0} converted</span>
               <span className="text-slate-400 font-normal">
-                out of {stats.totalLeads || 0}
+                out of {stats.totalConversionBase ?? stats.totalLeads ?? 0}
               </span>
             </p>
           </div>

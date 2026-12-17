@@ -12,6 +12,7 @@ class AMCType(models.TextChoices):
 
 
 class PaymentFrequency(models.TextChoices):
+    PAYMENT_DONE = 'payment_done', 'Payment Done'
     ANNUAL = 'annual', 'Annual'
     QUARTERLY = 'quarterly', 'Quarterly'
     MONTHLY = 'monthly', 'Monthly'
@@ -53,7 +54,7 @@ class AMCContract(models.Model):
         related_name='amc_contracts',
         verbose_name="Project"
     )
-    product = models.CharField(max_length=255, verbose_name="Product")
+    product = models.CharField(max_length=255, blank=True, null=True, default="", verbose_name="Product")
     amc_type = models.CharField(
         max_length=50,
         choices=AMCType.choices,
@@ -72,7 +73,7 @@ class AMCContract(models.Model):
     payment_frequency = models.CharField(
         max_length=50,
         choices=PaymentFrequency.choices,
-        default=PaymentFrequency.QUARTERLY,
+        default=PaymentFrequency.PAYMENT_DONE,
         verbose_name="Payment Frequency"
     )
     service_frequency = models.CharField(
@@ -242,7 +243,7 @@ class AMCCycle(models.Model):
     payment_frequency = models.CharField(
         max_length=50,
         choices=PaymentFrequency.choices,
-        default=PaymentFrequency.QUARTERLY,
+        default=PaymentFrequency.PAYMENT_DONE,
         verbose_name="Payment Frequency"
     )
     service_frequency = models.CharField(
@@ -432,6 +433,25 @@ class AMCService(models.Model):
         decimal_places=2,
         default=0.00,
         verbose_name="Service Cost (₹)"
+    )
+    payment_mode = models.CharField(
+        max_length=20,
+        blank=True,
+        null=True,
+        choices=[('online', 'Online'), ('cash', 'Cash')],
+        verbose_name="Mode of Payment"
+    )
+    technician_wages = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0.00,
+        verbose_name="Technician Wages (₹)"
+    )
+    total_without_wages = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0.00,
+        verbose_name="Total Without Technician Wages (₹)"
     )
     description = models.TextField(blank=True, null=True, verbose_name="Description / Issues Reported")
     diagnosis = models.TextField(blank=True, null=True, verbose_name="Diagnosis / Inspection Finding")

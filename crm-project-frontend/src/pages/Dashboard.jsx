@@ -398,15 +398,35 @@ export default function Dashboard() {
     const projectList = filteredProjects;
 
     const today = getTodayString();
+    const linkedLeadCustomerIds = new Set();
+    (rawLeads || []).forEach((l) => {
+      const custId =
+        typeof l.converted_to_customer === "object"
+          ? l.converted_to_customer?.id
+          : l.converted_to_customer;
+      if (custId != null) {
+        linkedLeadCustomerIds.add(custId);
+      }
+    });
+
+    const isDirectCustomer = (c) => !c.lead && !linkedLeadCustomerIds.has(c.id);
+    const directCustomersList = customers.filter(isDirectCustomer);
+
     const totalLeads = leads.length;
-    const convertedLeads = leads.filter((l) => l.is_converted === true).length;
+    const convertedFromLeads = leads.filter((l) => l.is_converted === true).length;
+    const directCustomers = directCustomersList.length;
+    const convertedLeads = convertedFromLeads + directCustomers;
+    const totalConversionBase = totalLeads + directCustomers;
     const totalCustomers = customers.length;
     const totalFollowups = followups.length;
     const isNotClosed = (s) => s !== "close_win" && s !== "close_loss" && s !== "closed";
     const todayFollowups = leads.filter((l) => l.followup_date === today && isNotClosed(l.status)).length;
     const overdueFollowups = leads.filter((l) => l.followup_date && l.followup_date < today && isNotClosed(l.status)).length;
 
-    const conversionRate = totalLeads > 0 ? ((convertedLeads / totalLeads) * 100).toFixed(1) : 0;
+    const conversionRate =
+      totalConversionBase > 0
+        ? ((convertedLeads / totalConversionBase) * 100).toFixed(1)
+        : 0;
 
     // Status breakdown
     const statusMap = {};
@@ -512,6 +532,17 @@ export default function Dashboard() {
           if (lead.is_converted) {
             monthMap[key].converted += 1;
           }
+        }
+      }
+    });
+
+    directCustomersList.forEach((cust) => {
+      if (cust.created_at) {
+        const date = new Date(cust.created_at);
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+        if (monthMap[key]) {
+          monthMap[key].total += 1;
+          monthMap[key].converted += 1;
         }
       }
     });
@@ -650,6 +681,10 @@ export default function Dashboard() {
 
       const execEntry = getOrInitExec(staffId, staffName);
       execEntry.revenue += val;
+      if (isDirectCustomer(cust)) {
+        execEntry.totalLeads += 1;
+        execEntry.wonLeads += 1;
+      }
     });
 
     const maxExecRev = Math.max(...Object.values(execMap).map((e) => e.revenue), 1);
@@ -685,6 +720,9 @@ export default function Dashboard() {
 
     return {
       totalLeads,
+      convertedFromLeads,
+      directCustomers,
+      totalConversionBase,
       convertedLeads,
       totalCustomers,
       totalFollowups,
@@ -707,6 +745,7 @@ export default function Dashboard() {
     filteredFollowups,
     filteredProjects,
     filterConfig,
+    rawLeads,
   ]);
 
   // Aggregate counts for Header Carousel Chips reflecting filtered data

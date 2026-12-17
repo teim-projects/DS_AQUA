@@ -221,6 +221,13 @@ def generate_amc_visits_for_contract(amc, cycle=None, user=None):
 
 
 class AMCContractSerializer(serializers.ModelSerializer):
+    product = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+    )
     customer_details = CustomerSerializer(source="customer", read_only=True)
     project_details = ProjectSerializer(source="project", read_only=True)
     support_coordinator_details = CustomUserDetailsSerializer(
@@ -253,8 +260,7 @@ class AMCContractSerializer(serializers.ModelSerializer):
         if user and "created_by" not in validated_data:
             validated_data["created_by"] = user
 
-        if "product" in validated_data:
-            validated_data["product"] = _resolve_amc_product_name(validated_data["product"])
+        validated_data["product"] = _resolve_amc_product_name(validated_data.get("product") or "")
 
         start_date = validated_data.get("start_date")
         end_date = validated_data.get("end_date")
@@ -312,7 +318,7 @@ class AMCContractSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         if "product" in validated_data:
-            validated_data["product"] = _resolve_amc_product_name(validated_data["product"])
+            validated_data["product"] = _resolve_amc_product_name(validated_data.get("product") or "")
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -358,6 +364,7 @@ class AMCServiceSerializer(serializers.ModelSerializer):
     service_type_display = serializers.CharField(source="get_service_type_display", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     priority_display = serializers.CharField(source="get_priority_display", read_only=True)
+    payment_mode_display = serializers.CharField(source="get_payment_mode_display", read_only=True)
     notes = ServiceVisitNoteSerializer(source='technician_activities', many=True, read_only=True)
     attachments = ServiceAttachmentSerializer(many=True, read_only=True)
     issued_inventory = serializers.SerializerMethodField()

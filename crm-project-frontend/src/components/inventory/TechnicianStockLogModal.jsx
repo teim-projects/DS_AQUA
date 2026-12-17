@@ -26,10 +26,12 @@ export default function TechnicianStockLogModal({
   const api = (baseApi || getBaseApiUrl() || "http://localhost:8000").replace(/\/$/, "");
 
   const [transactions, setTransactions] = useState([]);
+  const [servicesList, setServicesList] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("serviceWise"); // "serviceWise" | "timeline"
+  const [activeTab, setActiveTab] = useState("serviceWise"); // "serviceWise" | "timeline" | "services"
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL"); // "ALL" | "IN_HAND" | "RECONCILED"
+  const [serviceTypeFilter, setServiceTypeFilter] = useState("ALL"); // "ALL" | "SINGLE" | "AMC" | "COMPLETED"
 
   const technicianName = useMemo(() => {
     if (!technician) return "Technician";
@@ -59,19 +61,38 @@ export default function TechnicianStockLogModal({
         ...(token ? { Authorization: `Bearer ${token}` } : {})
       };
 
-      const res = await fetch(
-        `${api}/inventory/transactions/?technician=${technician.id}&limit=500`,
-        { headers }
-      );
+      const [txRes, srvRes] = await Promise.all([
+        fetch(`${api}/inventory/transactions/?technician=${technician.id}&limit=500`, { headers }),
+        fetch(`${api}/technician/work-desk/?technician_id=${technician.id}`, { headers }),
+      ]);
 
-      if (res.ok) {
-        const data = await res.json();
+      if (txRes.ok) {
+        const data = await txRes.json();
         const list = Array.isArray(data.results)
           ? data.results
           : Array.isArray(data)
           ? data
           : [];
         setTransactions(list);
+      } else {
+        setTransactions([]);
+      }
+
+      if (srvRes.ok) {
+        const srvData = await srvRes.json();
+        const sList = Array.isArray(srvData.results)
+          ? srvData.results
+          : Array.isArray(srvData)
+          ? srvData
+          : [];
+        sList.sort((a, b) =>
+          String(b.service_date || b.created_at || "").localeCompare(
+            String(a.service_date || a.created_at || "")
+          )
+        );
+        setServicesList(sList);
+      } else {
+        setServicesList([]);
       }
     } catch (err) {
       console.error("Error fetching technician stock transactions:", err);
@@ -255,11 +276,65 @@ export default function TechnicianStockLogModal({
     });
   }, [transactions, searchQuery]);
 
+  const isAmcVisitItem = (srv) =>
+    Boolean(
+      srv?.work_type === "amc_visit" ||
+      srv?.visit_number ||
+      srv?.visit_index !== undefined ||
+      srv?.contract_id ||
+      srv?.amc_contract ||
+      srv?.service_category === "amc_service"
+    );
+
+  // Filtered technician services & charges rows
+  const filteredTechServices = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return servicesList.filter((srv) => {
+      const amc = isAmcVisitItem(srv);
+      if (serviceTypeFilter === "SINGLE" && amc) return false;
+      if (serviceTypeFilter === "AMC" && !amc) return false;
+      if (serviceTypeFilter === "COMPLETED" && srv.status !== "completed") return false;
+
+      if (!q) return true;
+      const refNum = (srv.service_number || srv.visit_number || "").toLowerCase();
+      const cust = (srv.customer_name || "").toLowerCase();
+      const equip = (srv.equipment || "").toLowerCase();
+      const contract = (srv.contract_id || "").toLowerCase();
+      const pm = (srv.payment_mode_display || srv.payment_mode || "").toLowerCase();
+      const st = (srv.status_display || srv.status || "").toLowerCase();
+      return (
+        refNum.includes(q) ||
+        cust.includes(q) ||
+        equip.includes(q) ||
+        contract.includes(q) ||
+        pm.includes(q) ||
+        st.includes(q)
+      );
+    });
+  }, [servicesList, searchQuery, serviceTypeFilter]);
+
+  const serviceChargeTotals = useMemo(() => {
+    return filteredTechServices.reduce(
+      (acc, srv) => {
+        if (isAmcVisitItem(srv)) {
+          acc.amcCount += 1;
+          return acc;
+        }
+        acc.singleCount += 1;
+        acc.totalWithoutWages += parseFloat(srv.total_without_wages || 0) || 0;
+        acc.totalWages += parseFloat(srv.technician_wages || 0) || 0;
+        acc.totalCharges += parseFloat(srv.service_cost || 0) || 0;
+        return acc;
+      },
+      { singleCount: 0, amcCount: 0, totalWithoutWages: 0, totalWages: 0, totalCharges: 0 }
+    );
+  }, [filteredTechServices]);
+
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in font-sans antialiased text-slate-800">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-4xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-5xl overflow-hidden max-h-[92vh] flex flex-col">
         {/* HEADER */}
         <div className="px-6 py-4 border-b border-slate-200/80 bg-slate-50/70 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
@@ -272,7 +347,7 @@ export default function TechnicianStockLogModal({
                   {technicianName}
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-100 text-blue-800 border border-blue-200">
-                  Technician Stock Ledger
+                  Technician Stock & Service Log
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -376,6 +451,16 @@ export default function TechnicianStockLogModal({
             >
               Movement Timeline ({transactions.length})
             </button>
+            <button
+              onClick={() => setActiveTab("services")}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                activeTab === "services"
+                  ? "bg-white text-slate-900 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Services & Charges ({servicesList.length})
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
@@ -385,7 +470,11 @@ export default function TechnicianStockLogModal({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search job ref, item..."
+                placeholder={
+                  activeTab === "services"
+                    ? "Search service #, customer..."
+                    : "Search job ref, item..."
+                }
                 className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 focus:bg-white transition-all"
               />
             </div>
@@ -399,6 +488,19 @@ export default function TechnicianStockLogModal({
                 <option value="ALL">All Status</option>
                 <option value="IN_HAND">In Hand Only</option>
                 <option value="RECONCILED">Fully Reconciled</option>
+              </select>
+            )}
+
+            {activeTab === "services" && (
+              <select
+                value={serviceTypeFilter}
+                onChange={(e) => setServiceTypeFilter(e.target.value)}
+                className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white font-medium text-slate-700 focus:outline-none"
+              >
+                <option value="ALL">All Jobs</option>
+                <option value="SINGLE">Single Services Only</option>
+                <option value="AMC">AMC Visits Only</option>
+                <option value="COMPLETED">Completed Only</option>
               </select>
             )}
           </div>
@@ -532,7 +634,7 @@ export default function TechnicianStockLogModal({
                 </table>
               </div>
             )
-          ) : (
+          ) : activeTab === "timeline" ? (
             /* TIMELINE / CHRONOLOGICAL AUDIT TRAIL */
             filteredTimelineRows.length === 0 ? (
               <div className="py-16 text-center text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl">
@@ -630,15 +732,165 @@ export default function TechnicianStockLogModal({
                 })}
               </div>
             )
+          ) : (
+            /* TECHNICIAN SERVICES & CHARGES LEDGER */
+            filteredTechServices.length === 0 ? (
+              <div className="py-16 text-center text-slate-400 text-xs space-y-1.5 border border-dashed border-slate-200 rounded-xl">
+                <Wrench className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="font-semibold text-slate-700">No Services Found</p>
+                <p className="text-[11px] text-slate-400">
+                  No services or AMC visits assigned to {technicianName} matching your filter.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded-xl shadow-2xs">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/90 text-slate-600 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider">
+                      <th className="py-2 px-3">Service / Visit #</th>
+                      <th className="py-2 px-3">Customer & Equipment</th>
+                      <th className="py-2 px-3 text-center">Date</th>
+                      <th className="py-2 px-3 text-center">Status</th>
+                      <th className="py-2 px-3 text-center">Mode of Payment</th>
+                      <th className="py-2 px-3 text-right">Without Tech Wages</th>
+                      <th className="py-2 px-3 text-right">Tech Wages</th>
+                      <th className="py-2 px-3 text-right">Total Charges</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredTechServices.map((srv) => {
+                      const amc = isAmcVisitItem(srv);
+                      const refNum = srv.service_number || srv.visit_number || `#${srv.id}`;
+                      const pmLabel = srv.payment_mode_display || srv.payment_mode || "";
+                      const withoutWages = parseFloat(srv.total_without_wages || 0) || 0;
+                      const techWages = parseFloat(srv.technician_wages || 0) || 0;
+                      const finalCost = parseFloat(srv.service_cost || 0) || 0;
+
+                      const statusCls =
+                        srv.status === "completed"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : srv.status === "in_progress"
+                          ? "bg-sky-50 text-sky-700 border-sky-200"
+                          : srv.status === "pending_parts"
+                          ? "bg-amber-50 text-amber-700 border-amber-200"
+                          : "bg-slate-100 text-slate-700 border-slate-200";
+
+                      return (
+                        <tr
+                          key={`${srv.work_type || (amc ? "amc" : "srv")}_${srv.id}`}
+                          className="hover:bg-slate-50/80 transition-colors"
+                        >
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <span className="font-mono font-bold text-blue-700 text-xs block">
+                              {refNum}
+                            </span>
+                            <span
+                              className={`inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded uppercase ${
+                                amc
+                                  ? "bg-teal-50 text-teal-700 border border-teal-200"
+                                  : "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                              }`}
+                            >
+                              {amc
+                                ? srv.contract_id
+                                  ? `AMC · ${srv.contract_id}`
+                                  : "AMC Visit"
+                                : "Single Service"}
+                            </span>
+                          </td>
+
+                          <td className="py-2 px-3">
+                            <span className="font-semibold text-slate-800 block truncate max-w-[180px]" title={srv.customer_name || ""}>
+                              {srv.customer_name || "-"}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block truncate max-w-[180px]" title={srv.equipment || ""}>
+                              {srv.equipment || "-"}
+                            </span>
+                          </td>
+
+                          <td className="py-2 px-3 text-center text-slate-600 whitespace-nowrap">
+                            <span className="block font-medium">
+                              {formatDate(srv.service_date)}
+                            </span>
+                            {srv.completion_date && (
+                              <span className="text-[10px] text-emerald-600 block">
+                                Done: {formatDate(srv.completion_date)}
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-2 px-3 text-center whitespace-nowrap">
+                            <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize ${statusCls}`}>
+                              {srv.status_display || srv.status?.replace(/_/g, " ") || "-"}
+                            </span>
+                          </td>
+
+                          {/* Payment & Charges columns: kept blank for AMC Visits */}
+                          <td className="py-2 px-3 text-center whitespace-nowrap">
+                            {!amc && pmLabel ? (
+                              <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                {pmLabel}
+                              </span>
+                            ) : !amc ? (
+                              <span className="text-slate-300">-</span>
+                            ) : null}
+                          </td>
+
+                          <td className="py-2 px-3 text-right font-medium text-slate-700 whitespace-nowrap">
+                            {!amc ? `₹${withoutWages.toLocaleString("en-IN")}` : ""}
+                          </td>
+
+                          <td className="py-2 px-3 text-right font-medium text-slate-700 whitespace-nowrap">
+                            {!amc ? `₹${techWages.toLocaleString("en-IN")}` : ""}
+                          </td>
+
+                          <td className="py-2 px-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                            {!amc ? `₹${finalCost.toLocaleString("en-IN")}` : ""}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  {serviceChargeTotals.singleCount > 0 && (
+                    <tfoot>
+                      <tr className="bg-slate-50 border-t border-slate-200 text-xs font-bold text-slate-800">
+                        <td colSpan={5} className="py-2 px-3 text-right uppercase text-[10px] tracking-wider text-slate-500">
+                          Single Services Totals ({serviceChargeTotals.singleCount})
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                          ₹{serviceChargeTotals.totalWithoutWages.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                          ₹{serviceChargeTotals.totalWages.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2 px-3 text-right text-emerald-700 whitespace-nowrap">
+                          ₹{serviceChargeTotals.totalCharges.toLocaleString("en-IN")}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            )
           )}
         </div>
 
         {/* FOOTER */}
         <div className="px-6 py-3 border-t border-slate-200/80 bg-slate-50/70 flex items-center justify-between shrink-0">
-          <span className="text-[11px] text-slate-500">
-            Total Movements: <strong>{transactions.length}</strong> · Net Pending Balance:{" "}
-            <strong className="text-amber-700">{kpis.netRemaining} units</strong>
-          </span>
+          {activeTab === "services" ? (
+            <span className="text-[11px] text-slate-500">
+              Single Services: <strong>{serviceChargeTotals.singleCount}</strong> · AMC Visits:{" "}
+              <strong>{serviceChargeTotals.amcCount}</strong> · Total Charges:{" "}
+              <strong className="text-emerald-700">
+                ₹{serviceChargeTotals.totalCharges.toLocaleString("en-IN")}
+              </strong>
+            </span>
+          ) : (
+            <span className="text-[11px] text-slate-500">
+              Total Movements: <strong>{transactions.length}</strong> · Net Pending Balance:{" "}
+              <strong className="text-amber-700">{kpis.netRemaining} units</strong>
+            </span>
+          )}
 
           <button
             onClick={onClose}

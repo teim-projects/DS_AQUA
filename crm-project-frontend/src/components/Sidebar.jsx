@@ -228,6 +228,23 @@ function DocumentIcon(props) {
   );
 }
 
+// Direct Sell Icon (Counter / Outlet Sale)
+function DirectSellIcon(props) {
+  return (
+    <svg {...props} viewBox="0 0 24 24" fill="none">
+      <path
+        d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <line x1="3" y1="6" x2="21" y2="6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <path d="M16 10a4 4 0 01-8 0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 const allSidebarItems = [
   { key: "home", label: "Dashboard", icon: HomeIcon, path: "/dashboard", section: "OVERVIEW" },
 
@@ -235,6 +252,7 @@ const allSidebarItems = [
   { key: "leads", label: "Lead Management", icon: TargetIcon, path: "/leads", section: "SALES" },
   { key: "followups", label: "Follow-up Management", icon: FollowUpIcon, path: "/follow-up", section: "SALES" },
   { key: "quotes", label: "Quotations", icon: QuoteIcon, path: "/quotations", section: "SALES" },
+  { key: "direct_sell", label: "Direct Sell", icon: DirectSellIcon, path: "/direct-sell", section: "SALES" },
 
   // OPERATIONS (Post-Sales Delivery & Service)
   { key: "contacts", label: "Customers", icon: UserIcon, path: "/customer", section: "OPERATIONS" },
@@ -427,6 +445,13 @@ export default function Sidebar({ children }) {
             userInfo?.is_superuser;
           return allowed ? item : null;
         }
+        if (item.key === "direct_sell") {
+          const allowed =
+            hasPermission("leads", "view") ||
+            hasPermission("inventory", "view") ||
+            hasPermission("customers", "view");
+          return allowed ? item : null;
+        }
         const moduleKey = keyToModuleMap[item.key] || item.key;
         return hasPermission(moduleKey, "view") ? item : null;
       })
@@ -446,6 +471,7 @@ export default function Sidebar({ children }) {
     if (currentPath.startsWith("/invoices")) return "Invoice & Billing Management";
     if (currentPath.startsWith("/bill-of-supply")) return "Bill of Supply (AMC)";
     if (currentPath.startsWith("/delivery-challan")) return "Delivery Challan";
+    if (currentPath.startsWith("/direct-sell") || currentPath.startsWith("/direct-purchase")) return "Direct Sell";
     const flatItems = [];
     allSidebarItems.forEach((item) => {
       if (item.children) {

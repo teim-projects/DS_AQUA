@@ -47,6 +47,7 @@ const BillOfSupplyManagement = lazy(() => import("./pages/BillOfSupplyManagement
 const DeliveryChallanManagement = lazy(() => import("./pages/DeliveryChallanManagement"));
 const AdvancePaymentReceiptManagement = lazy(() => import("./pages/AdvancePaymentReceiptManagement"));
 const AuditManagement = lazy(() => import("./pages/AuditManagement"));
+const DirectSalePage = lazy(() => import("./components/direct_purchase/DirectSalePage"));
 
 function PageLoader() {
   return (
@@ -104,6 +105,40 @@ function ModuleProtectedRoute({ module, action = "view", children }) {
   }
 
   if (!hasPermission(module, action)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return children;
+}
+
+function DirectSellRoute({ children }) {
+  const token = getValidAccessToken();
+  const baseApi = getBaseApiUrl();
+  const { userRole, userInfo, isLoading, hasPermission } = useUserRole(baseApi);
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (isLoading && !userInfo) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px] text-slate-500 font-sans text-sm">
+        Verifying permissions...
+      </div>
+    );
+  }
+
+  const roleName = (userRole?.name || userInfo?.role_name || userInfo?.role?.name || "").toLowerCase();
+  const isTechnician = roleName === "technician" || roleName.includes("technician") || Boolean(userInfo?.is_technician);
+  if (isTechnician) {
+    return <Navigate to="/technician/work-desk" replace />;
+  }
+
+  const allowed =
+    hasPermission("leads", "view") ||
+    hasPermission("inventory", "view") ||
+    hasPermission("customers", "view");
+  if (!allowed) {
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -319,6 +354,15 @@ function AppRoutes() {
         }
       />
       <Route path="/quotation" element={<Navigate to="/quotations" replace />} />
+      <Route
+        path="/direct-sell"
+        element={
+          <DirectSellRoute>
+            <DirectSalePage />
+          </DirectSellRoute>
+        }
+      />
+      <Route path="/direct-purchase" element={<Navigate to="/direct-sell" replace />} />
 
       {/* Advance Payment Receipt Routes */}
       <Route

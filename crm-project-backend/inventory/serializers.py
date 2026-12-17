@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from decimal import Decimal
 from django.db import transaction
-from .models import Vendor, InventoryItem, PurchaseOrder, PurchaseOrderItem, GRN, GRNItem, StockTransaction
+from .models import Vendor, InventoryItem, PurchaseOrder, PurchaseOrderItem, GRN, GRNItem, StockTransaction, DirectSale
 
 
 def get_user_display_name(user):
@@ -477,4 +477,79 @@ class StockTransactionSerializer(serializers.ModelSerializer):
     class Meta:
         model = StockTransaction
         fields = '__all__'
+
+
+class DirectSaleSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="DS_AQUA",
+    )
+    item_name = serializers.CharField(source='item.name', read_only=True)
+    item_code = serializers.CharField(source='item.item_code', read_only=True)
+    item_unit = serializers.CharField(source='item.unit', read_only=True)
+    item_available_stock = serializers.DecimalField(
+        source='item.available_stock',
+        max_digits=12,
+        decimal_places=2,
+        read_only=True
+    )
+    customer_code = serializers.CharField(source='customer.customer_code', read_only=True, default='')
+    payment_mode_display = serializers.CharField(source='get_payment_mode_display', read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+
+    def get_created_by_name(self, obj):
+        if obj.created_by:
+            return get_user_display_name(obj.created_by)
+        return "System"
+
+    def validate(self, attrs):
+        is_existing = attrs.get(
+            'is_existing_customer',
+            getattr(self.instance, 'is_existing_customer', False)
+        )
+        customer = attrs.get('customer', getattr(self.instance, 'customer', None))
+        raw_name = attrs.get('customer_name')
+        name = (raw_name if raw_name is not None else getattr(self.instance, 'customer_name', '') or '').strip()
+
+        if is_existing and not customer and not name:
+            raise serializers.ValidationError({
+                'customer': 'Please select an existing customer.'
+            })
+
+        if customer and not name:
+            name = (
+                getattr(customer, 'name', None)
+                or getattr(customer, 'contact_person', None)
+                or 'DS_AQUA'
+            )
+
+        if not name:
+            name = 'DS_AQUA'
+
+        attrs['customer_name'] = name
+
+        if customer and not attrs.get('contact_number') and not getattr(self.instance, 'contact_number', None):
+            attrs['contact_number'] = getattr(customer, 'contact_number', '') or ''
+
+        qty = attrs.get('quantity', getattr(self.instance, 'quantity', None))
+        if qty is None or Decimal(str(qty)) <= 0:
+            raise serializers.ValidationError({
+                'quantity': 'Quantity must be greater than 0.'
+            })
+
+        price = attrs.get('unit_price', getattr(self.instance, 'unit_price', Decimal('0.00')))
+        if price is not None and Decimal(str(price)) < 0:
+            raise serializers.ValidationError({
+                'unit_price': 'Unit price cannot be negative.'
+            })
+
+        return attrs
+
+    class Meta:
+        model = DirectSale
+        fields = '__all__'
+        read_only_fields = ('id', 'sale_number', 'total_amount', 'created_by', 'created_at', 'updated_at')
 

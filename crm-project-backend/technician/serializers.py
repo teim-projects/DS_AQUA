@@ -126,6 +126,7 @@ class TechnicianServiceDetailSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     priority_display = serializers.CharField(source='get_priority_display', read_only=True)
     service_category_display = serializers.CharField(source='get_service_category_display', read_only=True)
+    payment_mode_display = serializers.CharField(source='get_payment_mode_display', read_only=True)
     lead_technician_name = serializers.SerializerMethodField()
     assigned_technicians_list = serializers.SerializerMethodField()
     technicians_details = serializers.SerializerMethodField()
@@ -157,6 +158,10 @@ class TechnicianServiceDetailSerializer(serializers.ModelSerializer):
             'resolution_notes',
             'customer_feedback',
             'service_cost',
+            'payment_mode',
+            'payment_mode_display',
+            'technician_wages',
+            'total_without_wages',
             'contact_person',
             'contact_phone',
             'service_address',
@@ -191,6 +196,7 @@ class TechnicianServiceDetailSerializer(serializers.ModelSerializer):
             'service_type_display',
             'status_display',
             'priority_display',
+            'payment_mode_display',
             'customer_name',
             'customer_phone',
             'customer_email',

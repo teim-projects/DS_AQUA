@@ -661,12 +661,56 @@ class TechnicianServiceActionViewSet(viewsets.ViewSet):
             srv.resolution_notes = request.data.get('resolution_notes', srv.resolution_notes)
             srv.customer_feedback = request.data.get('customer_feedback', srv.customer_feedback)
             srv.completion_date = comp_date
+
+            # Store payment mode & service charges breakdown ONLY for Single Services (not AMC)
+            if srv.service_category != 'amc_service' and not srv.amc_contract_id:
+                from decimal import Decimal, InvalidOperation
+
+                def _parse_charge_decimal(raw_val, fallback=Decimal('0.00')):
+                    if raw_val in (None, '', 'null', 'undefined'):
+                        return fallback
+                    try:
+                        val = Decimal(str(raw_val).strip())
+                        return val if val >= Decimal('0.00') else Decimal('0.00')
+                    except (InvalidOperation, ValueError, TypeError):
+                        return fallback
+
+                if 'payment_mode' in request.data:
+                    pm = str(request.data.get('payment_mode') or '').strip().lower()
+                    srv.payment_mode = pm if pm in ('online', 'cash') else None
+
+                has_wages = 'technician_wages' in request.data
+                has_without = 'total_without_wages' in request.data
+                if has_wages or has_without:
+                    tech_wages = _parse_charge_decimal(
+                        request.data.get('technician_wages'),
+                        srv.technician_wages or Decimal('0.00')
+                    )
+                    without_wages = _parse_charge_decimal(
+                        request.data.get('total_without_wages'),
+                        srv.total_without_wages or Decimal('0.00')
+                    )
+                    srv.technician_wages = tech_wages
+                    srv.total_without_wages = without_wages
+                    srv.service_cost = tech_wages + without_wages
+                elif 'service_cost' in request.data:
+                    srv.service_cost = _parse_charge_decimal(
+                        request.data.get('service_cost'),
+                        srv.service_cost or Decimal('0.00')
+                    )
+
             srv.save()
 
             # Process inventory spare parts reconciliation (used vs returned)
             stock_results = self._process_stock_reconciliation(srv=srv, vis=None, request=request, user=user)
 
             activity_notes = f"{notes} - Diagnosis: {srv.diagnosis or 'None'}. Resolution: {srv.resolution_notes or 'None'}."
+            if srv.service_category != 'amc_service' and not srv.amc_contract_id and (srv.service_cost or srv.payment_mode):
+                pm_label = srv.get_payment_mode_display() if srv.payment_mode else "N/A"
+                activity_notes += (
+                    f" | Payment Mode: {pm_label} | Charges: ₹{srv.service_cost or 0}"
+                    f" (Without Wages: ₹{srv.total_without_wages or 0} + Tech Wages: ₹{srv.technician_wages or 0})"
+                )
             if stock_results:
                 stock_summary_str = ", ".join([f"{r['name']}: used {r['used_qty']}, returned {r['returned_qty']}" for r in stock_results])
                 activity_notes += f" | Parts Reconciled: {stock_summary_str}"

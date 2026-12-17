@@ -1,6 +1,6 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import Swal from "sweetalert2";
-import CreatableSelect from "react-select/creatable";
+import Select from "react-select";
 import { RxCross2 } from "react-icons/rx";
 import { MapPin, ExternalLink } from "lucide-react";
 import { useUserRole } from "../../hooks/useAuth";
@@ -42,6 +42,7 @@ export default function AddAMCContractForm({
   ];
 
   const paymentFrequencyOptions = [
+    { id: "payment_done", name: "Payment Done" },
     { id: "annual", name: "Annual" },
     { id: "quarterly", name: "Quarterly" },
     { id: "monthly", name: "Monthly" },
@@ -66,7 +67,7 @@ export default function AddAMCContractForm({
     start_date: "",
     end_date: "",
     annual_value: "0",
-    payment_frequency: "quarterly",
+    payment_frequency: "payment_done",
     service_frequency: "quarterly",
     no_of_visits: 4,
     site_address: "",
@@ -83,6 +84,8 @@ export default function AddAMCContractForm({
   const [products, setProducts] = useState([]);
   const [staffOptions, setStaffOptions] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [isOtherProduct, setIsOtherProduct] = useState(false);
+  const productTouchedRef = useRef(false);
 
   // Fetch dropdown data
   useEffect(() => {
@@ -122,7 +125,14 @@ export default function AddAMCContractForm({
 
   // Set initial form data
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      productTouchedRef.current = false;
+      setIsOtherProduct(false);
+      return;
+    }
+
+    productTouchedRef.current = false;
+    setIsOtherProduct(false);
 
     if (amcContract) {
       setFormData({
@@ -133,7 +143,7 @@ export default function AddAMCContractForm({
         start_date: amcContract.start_date || "",
         end_date: amcContract.end_date || "",
         annual_value: amcContract.annual_value ? String(amcContract.annual_value) : "0",
-        payment_frequency: amcContract.payment_frequency || "quarterly",
+        payment_frequency: amcContract.payment_frequency || "payment_done",
         service_frequency: amcContract.service_frequency || "quarterly",
         no_of_visits:
           amcContract.no_of_visits !== undefined && amcContract.no_of_visits !== null
@@ -170,7 +180,7 @@ export default function AddAMCContractForm({
         start_date: initialProject.amc_start_date || initialProject.start_date || "",
         end_date: initialProject.amc_end_date || "",
         annual_value: initialProject.project_value ? String(initialProject.project_value) : "0",
-        payment_frequency: "quarterly",
+        payment_frequency: "payment_done",
         service_frequency: "quarterly",
         no_of_visits: 4,
         site_address:
@@ -210,7 +220,7 @@ export default function AddAMCContractForm({
         start_date: initialCustomer.amc_start_date || "",
         end_date: initialCustomer.amc_end_date || "",
         annual_value: initialCustomer.project_value ? String(initialCustomer.project_value) : "0",
-        payment_frequency: "quarterly",
+        payment_frequency: "payment_done",
         service_frequency: "quarterly",
         no_of_visits: 4,
         site_address:
@@ -236,7 +246,7 @@ export default function AddAMCContractForm({
         start_date: "",
         end_date: "",
         annual_value: "0",
-        payment_frequency: "quarterly",
+        payment_frequency: "payment_done",
         service_frequency: "quarterly",
         no_of_visits: 4,
         site_address: "",
@@ -244,7 +254,35 @@ export default function AddAMCContractForm({
         scope_of_support: "",
       });
     }
-  }, [open, amcContract, initialProject, initialCustomer, isAdmin, userInfo, products]);
+  }, [open, amcContract, initialProject, initialCustomer, isAdmin, userInfo]);
+
+  // Once products load, resolve numeric product IDs or enable "Other" for custom product names
+  useEffect(() => {
+    if (!open || products.length === 0 || productTouchedRef.current) return;
+
+    setFormData((prev) => {
+      const strVal = String(prev.product || "").trim();
+      if (!strVal) return prev;
+
+      if (/^\d+$/.test(strVal)) {
+        const found = products.find((p) => String(p.id) === strVal);
+        const resolved = found ? found.name || found.product_name || "" : "";
+        return resolved !== prev.product ? { ...prev, product: resolved } : prev;
+      }
+
+      if (strVal.toLowerCase() === "product") {
+        return { ...prev, product: "" };
+      }
+
+      const matchesCatalog = products.some(
+        (p) => (p.name || p.product_name || "").trim().toLowerCase() === strVal.toLowerCase()
+      );
+      if (!matchesCatalog) {
+        setIsOtherProduct(true);
+      }
+      return prev;
+    });
+  }, [open, products]);
 
   const handleCustomerSelect = (value, customerObj) => {
     if (!value) {
@@ -300,28 +338,23 @@ export default function AddAMCContractForm({
     }));
   };
 
-  const productSelectOptions = useMemo(
-    () =>
-      products
-        .map((p) => ({
-          value: p.name || p.product_name || "",
-          id: p.id,
-          label: p.name || p.product_name || "",
-        }))
-        .filter((opt) => opt.value),
-    [products]
-  );
+  const productSelectOptions = useMemo(() => {
+    const opts = products
+      .map((p) => ({
+        value: p.name || p.product_name || "",
+        id: p.id,
+        label: p.name || p.product_name || "",
+      }))
+      .filter((opt) => opt.value);
+    opts.push({ value: "__other__", id: "__other__", label: "Other" });
+    return opts;
+  }, [products]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (!formData.customer) {
       Swal.fire("Required", "Please select a Customer.", "warning");
-      return;
-    }
-
-    if (!formData.product) {
-      Swal.fire("Required", "Please specify a Product.", "warning");
       return;
     }
 
@@ -353,7 +386,11 @@ export default function AddAMCContractForm({
         const found = products.find((p) => String(p.id) === finalProduct);
         if (found) finalProduct = found.name || found.product_name || "";
       }
-      if (/^\d+$/.test(finalProduct) || finalProduct.toLowerCase() === "product") {
+      if (
+        /^\d+$/.test(finalProduct) ||
+        finalProduct.toLowerCase() === "product" ||
+        finalProduct === "__other__"
+      ) {
         finalProduct = "";
       }
 
@@ -503,18 +540,23 @@ export default function AddAMCContractForm({
               {/* Product */}
               <div className="space-y-1">
                 <label className="block text-xs font-semibold text-slate-600">
-                  Product <span className="text-rose-500">*</span>
+                  Product
                 </label>
-                <CreatableSelect
+                <Select
+                  isClearable
                   options={productSelectOptions}
                   value={(() => {
+                    if (isOtherProduct) {
+                      return { value: "__other__", id: "__other__", label: "Other" };
+                    }
                     if (!formData.product) return null;
                     const strVal = String(formData.product).trim();
                     const match = productSelectOptions.find(
                       (opt) =>
-                        opt.value === strVal ||
-                        String(opt.id) === strVal ||
-                        opt.label.toLowerCase() === strVal.toLowerCase()
+                        opt.value !== "__other__" &&
+                        (opt.value === strVal ||
+                          String(opt.id) === strVal ||
+                          opt.label.toLowerCase() === strVal.toLowerCase())
                     );
                     if (match) return match;
                     if (/^\d+$/.test(strVal) && products.length > 0) {
@@ -526,15 +568,25 @@ export default function AddAMCContractForm({
                         };
                     }
                     if (/^\d+$/.test(strVal) || strVal.toLowerCase() === "product") return null;
-                    return { value: formData.product, label: formData.product };
+                    return { value: "__other__", id: "__other__", label: "Other" };
                   })()}
-                  onChange={(opt) =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      product: opt ? opt.value || opt.label : "",
-                    }))
-                  }
-                  placeholder="Select or enter product..."
+                  onChange={(opt) => {
+                    productTouchedRef.current = true;
+                    if (!opt) {
+                      setIsOtherProduct(false);
+                      setFormData((prev) => ({ ...prev, product: "" }));
+                    } else if (opt.value === "__other__") {
+                      setIsOtherProduct(true);
+                      setFormData((prev) => ({ ...prev, product: "" }));
+                    } else {
+                      setIsOtherProduct(false);
+                      setFormData((prev) => ({
+                        ...prev,
+                        product: opt.value || opt.label || "",
+                      }));
+                    }
+                  }}
+                  placeholder="Select product (optional)..."
                   className="text-sm mt-0.5"
                   styles={{
                     control: (base, state) => ({
@@ -547,6 +599,22 @@ export default function AddAMCContractForm({
                     }),
                   }}
                 />
+                {isOtherProduct && (
+                  <input
+                    type="text"
+                    name="manual_product"
+                    value={formData.product === "__other__" ? "" : formData.product}
+                    onChange={(e) => {
+                      productTouchedRef.current = true;
+                      setFormData((prev) => ({
+                        ...prev,
+                        product: e.target.value,
+                      }));
+                    }}
+                    placeholder="Enter product name manually..."
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 mt-2"
+                  />
+                )}
               </div>
 
               {/* AMC Type */}

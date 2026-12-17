@@ -76,7 +76,8 @@ export default function SummaryDashboard({
   const totalRoles = roles.length;
 
   // Operational Performance & SLA Indices
-  const leadConvRate = Math.min(100, Math.round(Number(leadsStats.conversionRate || (leadsStats.totalLeads > 0 ? (leadsStats.convertedLeads / leadsStats.totalLeads) * 100 : 100))));
+  const leadConvBase = leadsStats.totalConversionBase ?? leadsStats.totalLeads ?? 0;
+  const leadConvRate = Math.min(100, Math.round(Number(leadsStats.conversionRate ?? (leadConvBase > 0 ? (leadsStats.convertedLeads / leadConvBase) * 100 : 100))));
   const quoteWinRate = Math.min(100, Math.round(totalQuotations > 0 ? (finalizedQuotes / totalQuotations) * 100 : 25));
   const amcRetentionRate = Math.min(100, Math.round(totalAMC > 0 ? ((totalAMC - expiredAMC) / totalAMC) * 100 : 100));
   const rbacComplianceRate = totalStaff > 0 ? 100 : 100;

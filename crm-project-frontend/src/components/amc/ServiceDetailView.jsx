@@ -541,9 +541,8 @@ export default function ServiceDetailView({
   const primaryTechName = primaryTech ? getTechName(primaryTech) : null;
   const primaryTechInitials = primaryTech ? getTechInitials(primaryTech) : "T";
 
-  const serviceCost = parseFloat(currentService.service_cost || 2500);
-  const taxes = Math.round(serviceCost * 0.18);
-  const totalPayable = serviceCost + taxes;
+  const serviceCost = parseFloat(currentService.service_cost ?? 0) || 0;
+  const totalPayable = serviceCost;
   const totalAdvancePaid = useMemo(() => {
     return (advanceReceipts || []).reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0);
   }, [advanceReceipts]);
@@ -2446,17 +2445,35 @@ export default function ServiceDetailView({
               </div>
 
               <div className="space-y-2.5 text-xs">
+                {!isAMCVisit && (currentService.payment_mode || parseFloat(currentService.technician_wages || 0) > 0 || parseFloat(currentService.total_without_wages || 0) > 0) && (
+                  <div className="p-2.5 bg-emerald-50/60 border border-emerald-200/70 rounded-lg space-y-1.5 mb-1">
+                    {currentService.payment_mode && (
+                      <div className="flex items-center justify-between text-slate-700">
+                        <span>Mode of Payment</span>
+                        <span className="font-bold uppercase text-emerald-700">
+                          {currentService.payment_mode_display || currentService.payment_mode}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Total Without Tech Wages</span>
+                      <span className="font-semibold text-slate-900">
+                        ₹{parseFloat(currentService.total_without_wages || 0).toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Technician Wages</span>
+                      <span className="font-semibold text-slate-900">
+                        ₹{parseFloat(currentService.technician_wages || 0).toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between text-slate-600">
                   <span>Service charge</span>
                   <span className="font-semibold text-slate-900">
                     ₹{serviceCost.toLocaleString("en-IN")}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Taxes & GST (18%)</span>
-                  <span className="font-semibold text-slate-900">
-                    ₹{taxes.toLocaleString("en-IN")}
                   </span>
                 </div>
 

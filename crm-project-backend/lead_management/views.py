@@ -1451,7 +1451,7 @@ class PublicMetricsView(APIView):
     def get(self, request):
         from api.cache_utils import safe_cache_get, safe_cache_set
 
-        cache_key = "crm:public_metrics:v1"
+        cache_key = "crm:public_metrics:v2"
         cached = safe_cache_get(cache_key)
         if isinstance(cached, dict):
             return Response(cached, status=status.HTTP_200_OK)
@@ -1460,8 +1460,18 @@ class PublicMetricsView(APIView):
         total_customers = Customer.objects.count()
         total_projects = Project.objects.count()
 
-        if total_leads > 0:
-            conversion_rate = round((total_customers / total_leads) * 100, 1)
+        converted_leads = lead_management.objects.filter(is_converted=True).count()
+        direct_customers = (
+            Customer.objects
+            .filter(lead__isnull=True, converted_from_lead__isnull=True)
+            .distinct()
+            .count()
+        )
+        total_converted = converted_leads + direct_customers
+        conversion_base = total_leads + direct_customers
+
+        if conversion_base > 0:
+            conversion_rate = round((total_converted / conversion_base) * 100, 1)
         else:
             conversion_rate = 0.0
 
@@ -1469,6 +1479,9 @@ class PublicMetricsView(APIView):
             "total_leads": total_leads,
             "total_customers": total_customers,
             "total_projects": total_projects,
+            "direct_customers": direct_customers,
+            "converted_leads": converted_leads,
+            "total_converted": total_converted,
             "conversion_rate": f"{conversion_rate}%",
             "conversion_rate_value": conversion_rate,
         }

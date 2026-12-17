@@ -5,6 +5,7 @@ import { MdAutorenew } from "react-icons/md";
 import { useUserRole } from "../../hooks/useAuth";
 
 const paymentFrequencyOptions = [
+  { id: "payment_done", name: "Payment Done" },
   { id: "annual", name: "Annual" },
   { id: "quarterly", name: "Quarterly" },
   { id: "monthly", name: "Monthly" },
@@ -50,7 +51,7 @@ export default function RenewAMCModal({
     new_start_date: "",
     new_end_date: "",
     new_annual_value: "0",
-    payment_frequency: "quarterly",
+    payment_frequency: "payment_done",
     service_frequency: "quarterly",
     no_of_visits: 4,
     site_address: "",
@@ -110,7 +111,7 @@ export default function RenewAMCModal({
         new_start_date: defaultStart,
         new_end_date: defaultEnd,
         new_annual_value: amcContract.annual_value ? String(amcContract.annual_value) : "0",
-        payment_frequency: amcContract.payment_frequency || "quarterly",
+        payment_frequency: amcContract.payment_frequency || "payment_done",
         service_frequency: amcContract.service_frequency || "quarterly",
         no_of_visits:
           amcContract.no_of_visits !== undefined && amcContract.no_of_visits !== null

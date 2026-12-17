@@ -32,6 +32,45 @@ export default function CompleteVisitModal({ service, isOpen, onClose, onSuccess
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  const isAMCVisit = Boolean(
+    service?.work_type === "amc_visit" ||
+    service?.visit_number ||
+    service?.visit_index !== undefined ||
+    service?.contract_id ||
+    service?.amc_contract ||
+    service?.service_category === "amc_service"
+  );
+
+  const [paymentMode, setPaymentMode] = useState("");
+  const [technicianWages, setTechnicianWages] = useState("");
+  const [totalWithoutWages, setTotalWithoutWages] = useState("");
+
+  useEffect(() => {
+    if (!isOpen || !service) return;
+    setCompletionDate(new Date().toISOString().split("T")[0]);
+    setDiagnosis(service.diagnosis || "");
+    setResolutionNotes(service.resolution_notes || "");
+    setCustomerFeedback(service.customer_feedback || "excellent");
+    setNotes("");
+    setError("");
+    setPaymentMode(service.payment_mode || "");
+    const existingWages = parseFloat(service.technician_wages || 0);
+    const existingWithout = parseFloat(service.total_without_wages || 0);
+    const existingCost = parseFloat(service.service_cost || 0);
+    setTechnicianWages(existingWages > 0 ? String(existingWages) : "");
+    if (existingWithout > 0) {
+      setTotalWithoutWages(String(existingWithout));
+    } else if (existingCost > 0 && existingWages <= 0) {
+      setTotalWithoutWages(String(existingCost));
+    } else {
+      setTotalWithoutWages("");
+    }
+  }, [isOpen, service?.id]);
+
+  const parsedTechWages = Math.max(0, parseFloat(technicianWages || 0) || 0);
+  const parsedWithoutWages = Math.max(0, parseFloat(totalWithoutWages || 0) || 0);
+  const finalServiceTotal = parsedTechWages + parsedWithoutWages;
+
   // Issued Inventory / Spare Parts State
   const [issuedItems, setIssuedItems] = useState([]);
   const [loadingIssuedItems, setLoadingIssuedItems] = useState(false);
@@ -230,6 +269,12 @@ export default function CompleteVisitModal({ service, isOpen, onClose, onSuccess
       formData.append("resolution_notes", resolutionNotes.trim());
       formData.append("customer_feedback", customerFeedback);
       formData.append("notes", notes.trim() || "Service visit completed by technician.");
+      if (!isAMCVisit) {
+        formData.append("payment_mode", paymentMode || "");
+        formData.append("technician_wages", parsedTechWages.toFixed(2));
+        formData.append("total_without_wages", parsedWithoutWages.toFixed(2));
+        formData.append("service_cost", finalServiceTotal.toFixed(2));
+      }
       if (coords.latitude != null) formData.append("latitude", coords.latitude);
       if (coords.longitude != null) formData.append("longitude", coords.longitude);
       if (coords.accuracy != null) formData.append("accuracy", coords.accuracy);
@@ -537,6 +582,91 @@ export default function CompleteVisitModal({ service, isOpen, onClose, onSuccess
               </div>
             )}
           </div>
+
+          {/* Service Charges & Payment (Single Service only, hidden for AMC visits) */}
+          {!isAMCVisit && (
+            <div className="p-3.5 bg-emerald-50/50 rounded-xl border border-emerald-200/80 space-y-3">
+              <div>
+                <span className="text-xs font-bold text-slate-800 block">
+                  Service Charges & Payment Details
+                </span>
+                <span className="text-[10px] text-slate-500 block">
+                  Final total automatically updates Service / Visiting Charges (₹)
+                </span>
+              </div>
+
+              {/* Mode of Payment */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
+                  Mode of Payment
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: "online", label: "Online" },
+                    { id: "cash", label: "Cash" },
+                  ].map((opt) => {
+                    const active = paymentMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPaymentMode(active ? "" : opt.id)}
+                        className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                          active
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Charges Breakup */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Total Without Technician Wages (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={totalWithoutWages}
+                    onChange={(e) => setTotalWithoutWages(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Technician Wages (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={technicianWages}
+                    onChange={(e) => setTechnicianWages(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* Final Total */}
+              <div className="flex items-center justify-between px-3 py-2 bg-white rounded-lg border border-emerald-200">
+                <span className="text-xs font-bold text-slate-700">
+                  Final Total (Service / Visiting Charges)
+                </span>
+                <span className="text-sm font-extrabold text-emerald-700">
+                  ₹{finalServiceTotal.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Customer Feedback */}
           <div>
